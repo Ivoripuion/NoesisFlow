@@ -1,0 +1,11 @@
+node_modules/
+.next/
+dist/
+pnpm-lock.yaml
+apps/reader/public/pdfjs-wasm/
+apps/reader/public/pdfjs-cmaps/
+apps/reader/public/dictionaries/
+apps/reader/public/pdf.worker*
+apps/reader/public/sw.js
+apps/reader/public/workbox-*
+packages/epubjs/

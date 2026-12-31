@@ -1,0 +1,14 @@
+services:
+  reader:
+    container_name: noesisflow
+    build:
+      context: .
+      dockerfile: ./Dockerfile
+    restart: unless-stopped
+    ports:
+      - '7127:7127'
+    environment:
+      - PORT=7127
+    # Optional: uncomment to pass Dropbox sync or Sentry credentials
+    # env_file:
+    #   - ./apps/reader/.env.local

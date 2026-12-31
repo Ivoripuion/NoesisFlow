@@ -1,0 +1,15 @@
+.git
+**/node_modules
+**/dist
+**/.next
+**/.turbo
+**/.env
+**/.env.*
+!**/.env.local.example
+rags/
+.claude/
+*.db
+*.db-journal
+*.local.json
+*.log
+apps/reader/public/dictionaries/*.json
