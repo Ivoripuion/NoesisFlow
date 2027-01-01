@@ -39,6 +39,7 @@ import {
 import { BookTab, PdfTab, reader, useReaderSnapshot } from '../models'
 import { isTouchScreen } from '../platform'
 import { updateCustomStyle } from '../styles'
+import { copy } from '../utils'
 import { prewarmFlowWasm } from '../utils/flowWasm'
 
 import { AIAssistant, PendingChatPrompt } from './AIAssistant'
@@ -436,6 +437,60 @@ function BookPane({ tab, onMouseDown }: BookPaneProps) {
   })
 
   useEventListener(iframe, 'keydown', handleKeyDown(tab))
+
+  // Rescue Ctrl+C / Cmd+C when focus is in the parent shell (e.g. after
+  // dragging outside the iframe, hovering margins, or opening a popup) while
+  // the highlighted selection still lives inside the ePub iframe.
+  useEffect(() => {
+    const getActiveEpubSelectedText = (): string => {
+      const views = tab.rendition?.manager?.views?._views ?? []
+      for (const v of views) {
+        const s = v?.window?.getSelection?.()
+        if (hasSelection(s)) {
+          const t = s.toString().trim()
+          if (t) return t
+        }
+      }
+      const fallbackSel = tab.iframe?.getSelection?.()
+      if (hasSelection(fallbackSel)) {
+        return fallbackSel.toString().trim()
+      }
+      return ''
+    }
+
+    const onParentKeyDown = (e: KeyboardEvent) => {
+      if (reader.showingHome || reader.focusedBookTab !== tab) return
+      if (
+        !(e.ctrlKey || e.metaKey) ||
+        e.altKey ||
+        e.shiftKey ||
+        (e.code !== 'KeyC' && e.key.toLowerCase() !== 'c')
+      ) {
+        return
+      }
+      const target = e.target as HTMLElement | null
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.isContentEditable)
+      ) {
+        return
+      }
+      // If user selected text inside the parent UI (e.g. TranslatePopup, BookChat,
+      // Dictionary), let native copy handle that selection instead.
+      const parentSel = window.getSelection()
+      if (hasSelection(parentSel) && parentSel.toString().trim()) return
+
+      const epubText = getActiveEpubSelectedText()
+      if (!epubText) return
+      e.preventDefault()
+      void copy(epubText)
+    }
+
+    window.addEventListener('keydown', onParentKeyDown)
+    return () => window.removeEventListener('keydown', onParentKeyDown)
+  }, [tab])
 
   useEventListener(iframe, 'touchstart', (e) => {
     const x0 = e.targetTouches[0]?.clientX ?? 0

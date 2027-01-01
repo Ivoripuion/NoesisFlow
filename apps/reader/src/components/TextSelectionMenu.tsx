@@ -1,9 +1,15 @@
-import { Overlay } from '@literal-ui/core'
 import clsx from 'clsx'
-import { useCallback, useRef, useState } from 'react'
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'react'
 import FocusLock from 'react-focus-lock'
 import {
   MdAutoAwesome,
+  MdCheck,
   MdCopyAll,
   MdMenuBook,
   MdOutlineAddBox,
@@ -17,6 +23,7 @@ import { useSnapshot } from 'valtio'
 
 import { typeMap, colorMap } from '../annotation'
 import {
+  hasSelection,
   isForwardSelection,
   useMobile,
   useSetAction,
@@ -42,24 +49,34 @@ export const TextSelectionMenu: React.FC<TextSelectionMenuProps> = ({
   tab,
   onAskBook,
 }) => {
-  const { rendition, annotationRange } = useSnapshot(tab)
+  // Subscribe to `iframe` too so chapter navigation re-binds `useTextSelection` immediately
+  const { rendition, iframe, annotationRange } = useSnapshot(tab)
   const [settings] = useSettings()
 
   const view = useCallback(() => {
-    return rendition?.manager?.views?._views?.[0]
-  }, [rendition])
+    const views = rendition?.manager?.views?._views
+    if (!views || views.length === 0) return undefined
+    return (
+      views.find((v: any) => hasSelection(v?.window?.getSelection())) ??
+      views.find((v: any) => v?.window === iframe) ??
+      views[0]
+    )
+  }, [rendition, iframe])
 
-  const win = view()?.window
+  const win = (view()?.window as Window | undefined) ?? iframe
   const [selection, setSelection] = useTextSelection(win)
 
   if (settings.enableTextSelectionMenu === false) {
     return null
   }
 
-  const el = view()?.element as HTMLElement
+  const el = view()?.element as HTMLElement | undefined
   if (!el) return null
 
-  const range = selection?.getRangeAt(0) ?? annotationRange
+  const range =
+    selection && selection.rangeCount > 0
+      ? selection.getRangeAt(0)
+      : annotationRange
   if (!range) return null
 
   const forward = isTouchScreen
@@ -147,8 +164,10 @@ const TextSelectionMenuRenderer: React.FC<TextSelectionMenuRendererProps> = ({
 }) => {
   const setAction = useSetAction()
   const ref = useRef<HTMLInputElement>(null)
+  const menuRef = useRef<HTMLDivElement>(null)
   const [width, setWidth] = useState(0)
   const [height, setHeight] = useState(0)
+  const [copiedFlash, setCopiedFlash] = useState(false)
   const mobile = useMobile()
   const t = useTranslation('menu')
 
@@ -170,21 +189,87 @@ const TextSelectionMenuRenderer: React.FC<TextSelectionMenuRendererProps> = ({
     ? anchorRect.height
     : _lineHeight * (zoom ?? 1)
 
+  useLayoutEffect(() => {
+    if (aiMode) return
+    const el = menuRef.current
+    if (!el) return
+    setWidth(el.clientWidth)
+    setHeight(el.clientHeight)
+  }, [aiMode, annotate, text])
+
+  // Dismiss on Escape or outside left-click WITHOUT blocking native iframe
+  // focus, native Ctrl+C / Cmd+C, or right-click Context Menu Copy!
+  useEffect(() => {
+    if (aiMode) return
+
+    const flashCopied = () => {
+      setCopiedFlash(true)
+      window.setTimeout(() => setCopiedFlash(false), 1200)
+    }
+
+    const onParentMouseDown = (e: MouseEvent) => {
+      if (e.button !== 0) return
+      const target = e.target as Node | null
+      if (target && menuRef.current?.contains(target)) return
+      hide()
+    }
+
+    const onIframeMouseDown = (e: MouseEvent) => {
+      // Preserve selection on right-click (button 2) so native "Copy" works!
+      if (e.button !== 0) return
+      hide()
+    }
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation()
+        hide()
+        return
+      }
+      // Show subtle visual confirmation when user copies via Ctrl+C / Cmd+C
+      if (
+        (e.ctrlKey || e.metaKey) &&
+        !e.altKey &&
+        !e.shiftKey &&
+        (e.code === 'KeyC' || e.key.toLowerCase() === 'c')
+      ) {
+        const target = e.target as HTMLElement | null
+        const inEditable =
+          target &&
+          (target.tagName === 'INPUT' ||
+            target.tagName === 'TEXTAREA' ||
+            target.isContentEditable)
+        if (!inEditable) {
+          flashCopied()
+        }
+      }
+    }
+
+    document.addEventListener('mousedown', onParentMouseDown)
+    document.addEventListener('keydown', onKeyDown)
+    if (iframeDoc && iframeDoc !== document) {
+      iframeDoc.addEventListener('mousedown', onIframeMouseDown)
+      iframeDoc.addEventListener('keydown', onKeyDown)
+    }
+
+    return () => {
+      document.removeEventListener('mousedown', onParentMouseDown)
+      document.removeEventListener('keydown', onKeyDown)
+      if (iframeDoc && iframeDoc !== document) {
+        iframeDoc.removeEventListener('mousedown', onIframeMouseDown)
+        iframeDoc.removeEventListener('keydown', onKeyDown)
+      }
+    }
+  }, [aiMode, iframeDoc, hide])
+
   return (
-    <FocusLock disabled={mobile || Boolean(aiMode)}>
-      {!aiMode && (
-        <Overlay className="!z-50 !bg-transparent" onMouseDown={hide} />
-      )}
+    // Only lock focus when actively typing a note so normal text selection
+    // keeps native focus inside the ePub iframe (making Ctrl+C / Cmd+C instant).
+    <FocusLock disabled={mobile || !annotate || Boolean(aiMode)}>
       {!aiMode && (
         <div
-          ref={(el) => {
-            if (!el) return
-            setWidth(el.clientWidth)
-            setHeight(el.clientHeight)
-            if (!mobile) {
-              el.focus()
-            }
-          }}
+          ref={menuRef}
+          data-selection-popup="true"
           className="bg-surface/95 text-on-surface-variant border-outline-variant/60 shadow-3 absolute z-50 rounded-2xl border p-2.5 backdrop-blur-md focus:outline-none"
           style={{
             left: layout(containerRect.width, width, {
@@ -199,14 +284,12 @@ const TextSelectionMenuRenderer: React.FC<TextSelectionMenuRendererProps> = ({
               position,
             }),
           }}
-          tabIndex={-1}
-          onKeyDown={(e) => {
-            e.stopPropagation()
-            if (e.key === 'c' && e.ctrlKey) {
-              copy(text)
-            } else if (e.key === 'Escape') {
-              hide()
+          onMouseDown={(e) => {
+            // Keep iframe focus & highlight intact when interacting with toolbar buttons
+            if (!annotate) {
+              e.preventDefault()
             }
+            e.stopPropagation()
           }}
         >
           {annotate ? (
@@ -224,12 +307,15 @@ const TextSelectionMenuRenderer: React.FC<TextSelectionMenuRendererProps> = ({
           ) : (
             <div className="text-on-surface-variant border-outline-variant/40 mb-2.5 flex items-center gap-0.5 border-b pb-2">
               <IconButton
-                title={t('copy')}
-                Icon={MdCopyAll}
+                title={copiedFlash ? t('copied') : t('copy')}
+                Icon={copiedFlash ? MdCheck : MdCopyAll}
                 size={ICON_SIZE}
+                className={clsx(
+                  copiedFlash && 'text-emerald-600 dark:text-emerald-400',
+                )}
                 onClick={() => {
+                  void copy(text)
                   hide()
-                  copy(text)
                 }}
               />
               <IconButton
