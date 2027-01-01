@@ -3,7 +3,7 @@ import clsx from 'clsx'
 import { useLiveQuery } from 'dexie-react-hooks'
 import Head from 'next/head'
 import { useRouter } from 'next/router'
-import React, { useEffect, useMemo, useState } from 'react'
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   MdArrowForward,
   MdAutoStories,
@@ -33,19 +33,19 @@ import { RiBook2Line } from 'react-icons/ri'
 import { usePrevious, useSet } from 'react-use'
 
 import { Button, DropZone, ReaderGridView, TextField } from '../components'
+import { Settings } from '../components/pages'
 import { BookRecord, CoverRecord, db } from '../db'
 import { addFile, fetchBook, handleFiles } from '../file'
 import {
   useDictionaryJump,
   useDisablePinchZooming,
   useLibrary,
-  useMobile,
   useRemoteBooks,
   useRemoteFiles,
   useSetAction,
   useTranslation,
 } from '../hooks'
-import { reader, useReaderSnapshot } from '../models'
+import { PdfTab, reader, useReaderSnapshot } from '../models'
 import { copy } from '../utils'
 
 const SOURCE = 'src'
@@ -67,18 +67,145 @@ function formatRelativeTime(ts?: number): string {
   return new Date(ts).toLocaleDateString()
 }
 
+type ParsedReaderRoute =
+  | { kind: 'home' }
+  | { kind: 'read'; bookId: string; page?: number }
+  | { kind: 'settings' }
+
+const LOCALE_PREFIX_RE = /^\/(en-US|zh-CN|ja-JP)(?=\/|$)/
+
+function parseReaderRoute(asPath: string): ParsedReaderRoute {
+  const clean = asPath.replace(LOCALE_PREFIX_RE, '') || '/'
+  const [rawPath = '/', rawQuery = ''] = clean.split('?')
+  const trimmedPath = rawPath.replace(/\/+$/, '') || '/'
+
+  if (trimmedPath === '/settings') {
+    return { kind: 'settings' }
+  }
+
+  const readMatch = trimmedPath.match(/^\/read\/(.+)$/)
+  if (readMatch && readMatch[1]) {
+    let bookId = readMatch[1]
+    try {
+      bookId = decodeURIComponent(bookId)
+    } catch {
+      // Keep raw segment if malformed percent-encoding
+    }
+    const params = new URLSearchParams(rawQuery)
+    const rawPage = params.get('page')
+    const parsedPage = rawPage ? parseInt(rawPage, 10) : NaN
+    return {
+      kind: 'read',
+      bookId,
+      page:
+        Number.isFinite(parsedPage) && parsedPage >= 1 ? parsedPage : undefined,
+    }
+  }
+
+  return { kind: 'home' }
+}
+
+function normalizeRoutePath(route: ParsedReaderRoute): string {
+  if (route.kind === 'settings') return '/settings'
+  if (route.kind === 'read') {
+    const base = `/read/${encodeURIComponent(route.bookId)}`
+    return route.page && route.page >= 1 ? `${base}?page=${route.page}` : base
+  }
+  return '/'
+}
+
+function routeBaseKey(pathWithQuery: string): string {
+  return pathWithQuery.split('?')[0] || '/'
+}
+
 export default function Index() {
   const { focusedTab, showingHome } = useReaderSnapshot()
   const router = useRouter()
-  const src = new URL(window.location.href).searchParams.get(SOURCE)
-  const [loading, setLoading] = useState(!!src)
+
+  const initialWindowPath =
+    typeof window !== 'undefined'
+      ? `${window.location.pathname}${window.location.search}`
+      : router.asPath
+  const initialSrc =
+    typeof window !== 'undefined'
+      ? new URLSearchParams(window.location.search).get(SOURCE)
+      : null
+  const initialRoute = parseReaderRoute(initialWindowPath)
+
+  const [loading, setLoading] = useState(Boolean(initialSrc))
+  const [restoringRoute, setRestoringRoute] = useState(
+    !initialSrc && initialRoute.kind !== 'home',
+  )
+
+  const hydratedRef = useRef(false)
+  const applyingFromUrlRef = useRef(false)
+  const lastSyncedUrlRef = useRef<string | null>(null)
+  const hadSrcQueryRef = useRef(Boolean(initialSrc))
+  const pageSyncTimerRef = useRef<number | null>(null)
 
   useDisablePinchZooming()
 
+  // Extract reactive primitives from focusedTab for clean URL synchronization
+  const focusedTabId = focusedTab?.id
+  const focusedIsBook = Boolean(focusedTab?.isBook)
+  const focusedIsPdf = Boolean(focusedTab?.isPdf)
+  const focusedIsPage = Boolean(focusedTab?.isPage)
+  const focusedPdfPage = focusedIsPdf
+    ? (focusedTab as unknown as PdfTab).rendered
+      ? (focusedTab as unknown as PdfTab).currentPage
+      : (focusedTab as unknown as PdfTab).pendingInitialPage ?? 0
+    : 0
+
+  const applyRouteToReader = useCallback(
+    async (route: ParsedReaderRoute): Promise<string> => {
+      if (route.kind === 'home') {
+        reader.showHome()
+        return '/'
+      }
+
+      if (route.kind === 'settings') {
+        reader.addTab(Settings)
+        return '/settings'
+      }
+
+      // First check if this book is already mounted in an open tab (0ms switch)
+      for (let g = 0; g < reader.groups.length; g++) {
+        const grp = reader.groups[g]!
+        const tIdx = grp.tabs.findIndex((t) => t.id === route.bookId)
+        if (tIdx !== -1) {
+          reader.selectTab(g, tIdx)
+          const existingTab = grp.tabs[tIdx]
+          if (existingTab instanceof PdfTab && route.page) {
+            if (existingTab.rendered) existingTab.goToPage(route.page)
+            else existingTab.pendingInitialPage = route.page
+          }
+          return normalizeRoutePath(route)
+        }
+      }
+
+      // Otherwise load BookRecord directly from local IndexedDB
+      const book = await db?.books.get(route.bookId)
+      if (!book) {
+        reader.showHome()
+        return '/'
+      }
+
+      const tab = reader.addTab(book)
+      if (tab instanceof PdfTab && route.page) {
+        if (tab.rendered) tab.goToPage(route.page)
+        else tab.pendingInitialPage = route.page
+      }
+      return normalizeRoutePath(route)
+    },
+    [],
+  )
+
+  // External `?src=<book-url>` import support
   useEffect(() => {
     let src = router.query[SOURCE]
     if (!src) return
     if (!Array.isArray(src)) src = [src]
+    hadSrcQueryRef.current = true
 
     Promise.all(
       src.map((s) =>
@@ -86,8 +213,124 @@ export default function Index() {
           reader.addTab(b)
         }),
       ),
-    ).finally(() => setLoading(false))
+    ).finally(() => {
+      hydratedRef.current = true
+      setRestoringRoute(false)
+      setLoading(false)
+    })
   }, [router.query])
+
+  // Direction A: URL -> Reader (initial F5 refresh restore + browser Back/Forward)
+  useEffect(() => {
+    if (!router.isReady) return
+    if (router.query[SOURCE]) return
+
+    const route = parseReaderRoute(router.asPath)
+    const canonical = normalizeRoutePath(route)
+
+    // Ignore URL updates that we ourselves just pushed/replaced
+    if (hydratedRef.current && canonical === lastSyncedUrlRef.current) {
+      return
+    }
+
+    let cancelled = false
+    applyingFromUrlRef.current = true
+
+    void (async () => {
+      try {
+        const resolved = await applyRouteToReader(route)
+        if (cancelled) return
+        lastSyncedUrlRef.current = resolved
+        if (resolved !== canonical) {
+          await router.replace(resolved, undefined, { shallow: true })
+        }
+      } finally {
+        if (!cancelled) {
+          hydratedRef.current = true
+          applyingFromUrlRef.current = false
+          setRestoringRoute(false)
+        }
+      }
+    })()
+
+    return () => {
+      cancelled = true
+    }
+  }, [router.isReady, router.asPath, router.query, router, applyRouteToReader])
+
+  // Direction B: Reader -> URL (reflect active book, PDF page, Settings, or Home in URL)
+  useEffect(() => {
+    if (
+      !router.isReady ||
+      !hydratedRef.current ||
+      applyingFromUrlRef.current ||
+      loading ||
+      restoringRoute
+    ) {
+      return
+    }
+
+    let target = '/'
+    if (!showingHome && focusedTabId) {
+      if (focusedIsPdf) {
+        const base = `/read/${encodeURIComponent(focusedTabId)}`
+        target = focusedPdfPage > 0 ? `${base}?page=${focusedPdfPage}` : base
+      } else if (focusedIsBook) {
+        target = `/read/${encodeURIComponent(focusedTabId)}`
+      } else if (focusedIsPage) {
+        target = '/settings'
+      }
+    }
+
+    if (target === lastSyncedUrlRef.current) return
+
+    const prevPath = lastSyncedUrlRef.current ?? '/'
+    const isSameBase = routeBaseKey(target) === routeBaseKey(prevPath)
+
+    if (pageSyncTimerRef.current !== null) {
+      window.clearTimeout(pageSyncTimerRef.current)
+      pageSyncTimerRef.current = null
+    }
+
+    const commit = (replaceOnly: boolean) => {
+      lastSyncedUrlRef.current = target
+      if (replaceOnly || hadSrcQueryRef.current) {
+        hadSrcQueryRef.current = false
+        void router.replace(target, undefined, { shallow: true })
+      } else {
+        void router.push(target, undefined, { shallow: true })
+      }
+    }
+
+    if (isSameBase) {
+      // Same book page turn: debounce replaceState so rapid PDF scrolling never hits browser throttle
+      pageSyncTimerRef.current = window.setTimeout(() => {
+        pageSyncTimerRef.current = null
+        commit(true)
+      }, 160)
+    } else {
+      // Book / Library / Settings navigation: push clean history entry immediately
+      commit(false)
+    }
+
+    return () => {
+      if (pageSyncTimerRef.current !== null) {
+        window.clearTimeout(pageSyncTimerRef.current)
+        pageSyncTimerRef.current = null
+      }
+    }
+  }, [
+    router,
+    router.isReady,
+    showingHome,
+    focusedTabId,
+    focusedIsBook,
+    focusedIsPdf,
+    focusedIsPage,
+    focusedPdfPage,
+    loading,
+    restoringRoute,
+  ])
 
   useEffect(() => {
     if ('launchQueue' in window && 'LaunchParams' in window) {
@@ -101,15 +344,6 @@ export default function Index() {
       })
     }
   }, [])
-
-  useEffect(() => {
-    router.beforePopState(({ url }) => {
-      if (url === '/') {
-        reader.showHome()
-      }
-      return true
-    })
-  }, [router])
 
   return (
     <>
@@ -127,7 +361,7 @@ export default function Index() {
         </title>
       </Head>
       <ReaderGridView />
-      {loading || <Library />}
+      {loading || restoringRoute || <Library />}
     </>
   )
 }
@@ -137,8 +371,6 @@ const Library: React.FC = () => {
   const covers = useLiveQuery(() => db?.covers.toArray() ?? [])
   const t = useTranslation('home')
   const tAll = useTranslation()
-  const router = useRouter()
-  const mobile = useMobile()
   const setAction = useSetAction()
   const [, setDictionaryJump] = useDictionaryJump()
 
@@ -302,8 +534,7 @@ const Library: React.FC = () => {
     })
   }, [books, shelf, searchQuery, sortBy])
 
-  const openBook = async (book: BookRecord) => {
-    if (mobile) await router.push('/_')
+  const openBook = (book: BookRecord) => {
     reader.addTab(book)
   }
 

@@ -569,6 +569,8 @@ export class PdfTab extends BaseTab {
   currentPage = 1
   totalPages = 0
   rendered = false
+  /** Optional 1-based page requested via URL (`?page=N`) before PDF loads */
+  pendingInitialPage?: number
 
   // Mirrors BookTab's surface so shared viewlets can consume either tab type.
   nav?: Navigation
@@ -1126,7 +1128,14 @@ export class PdfTab extends BaseTab {
       await pdfjsLib.getDocument(createPdfDocumentParams(arrayBuffer)).promise,
     )
     this.totalPages = this.pdf.numPages
-    if (this.book.percentage && this.totalPages > 0) {
+    if (
+      this.pendingInitialPage &&
+      this.pendingInitialPage >= 1 &&
+      this.totalPages > 0
+    ) {
+      this.currentPage = Math.min(this.pendingInitialPage, this.totalPages)
+      this.pendingInitialPage = undefined
+    } else if (this.book.percentage && this.totalPages > 0) {
       this.currentPage = Math.max(
         1,
         Math.round(this.book.percentage * this.totalPages) + 1,

@@ -51,7 +51,10 @@ import { CommandPalette } from './CommandPalette'
 import { SplitView, useSplitViewItem } from './base'
 
 // Panels are loaded only when their sidebar drawer is opened.
-const Settings = dynamic(() => import('./pages/settings'), { ssr: false })
+const Settings = dynamic(() => import('./pages/settings'), {
+  ssr: false,
+}) as React.FC
+Settings.displayName = 'settings'
 const DictionaryView = dynamic(() => import('./viewlets/DictionaryView'), {
   ssr: false,
 })
