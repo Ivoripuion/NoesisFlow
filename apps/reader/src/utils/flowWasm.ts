@@ -80,6 +80,11 @@ interface FlowWasmExports {
     b: number,
     invAvgDocLen: number,
   ) => void
+  rgba_apply_lut_inplace: (
+    pixelsPtr: number,
+    byteLen: number,
+    lutPtr: number,
+  ) => void
 }
 
 // Minimal 29-byte valid WASM SIMD128 probe module (`v128.const 0`)
@@ -486,6 +491,73 @@ export async function wasmApplyEinkPaperFilter(
   heapU8.set(rgba, ptr)
   exports.rgba_eink_filter_inplace(ptr, byteLen)
   rgba.set(heapU8.subarray(ptr, ptr + byteLen))
+  return true
+}
+
+export interface ScanEnhanceParams {
+  /** Ink darkening gamma (1.0 = off, 1.4..2.4 = progressively bolder ink) */
+  gamma: number
+  /** Dewatermark / gray paper clipping threshold (0 = off, 15..55 clips light gray -> pure 255 white) */
+  whiteClip: number
+}
+
+/** Build a 256-byte RGB LUT combining dewatermarking & gamma ink darkening. */
+export function buildScanEnhanceLut(params: ScanEnhanceParams): Uint8Array {
+  const lut = new Uint8Array(256)
+  const gamma = Math.max(0.5, Math.min(3.5, params.gamma))
+  const clip = Math.max(0, Math.min(90, Math.round(params.whiteClip)))
+  const denom = Math.max(1, 255 - clip)
+  for (let i = 0; i < 256; i++) {
+    if (i >= denom) {
+      lut[i] = 255
+    } else {
+      const norm = i / denom
+      lut[i] = Math.max(
+        0,
+        Math.min(255, Math.round(Math.pow(norm, gamma) * 255)),
+      )
+    }
+  }
+  return lut
+}
+
+/**
+ * Apply KOReader-style PDF scan enhancement (ink darkening + gray background
+ * dewatermarking) in WASM binary via a 256-byte branchless RGB LUT (<2ms/page).
+ */
+export async function wasmApplyScanEnhance(
+  rgba: Uint8ClampedArray,
+  params: ScanEnhanceParams,
+): Promise<boolean> {
+  if (params.gamma <= 1.01 && params.whiteClip <= 0) return true
+  const lut = buildScanEnhanceLut(params)
+  const exports = await getScratchExports()
+  if (!exports) {
+    // Pure JS LUT fallback
+    for (let i = 0; i < rgba.length; i += 4) {
+      rgba[i] = lut[rgba[i]!]!
+      rgba[i + 1] = lut[rgba[i + 1]!]!
+      rgba[i + 2] = lut[rgba[i + 2]!]!
+    }
+    return false
+  }
+
+  const byteLen = rgba.byteLength
+  if (byteLen === 0) return true
+
+  const lutPtr = BASE_OFFSET
+  const pixelsPtr = BASE_OFFSET + 256
+  try {
+    ensureCapacity(exports.memory, pixelsPtr + align16(byteLen))
+  } catch {
+    return false
+  }
+
+  const heapU8 = new Uint8Array(exports.memory.buffer)
+  heapU8.set(lut, lutPtr)
+  heapU8.set(rgba, pixelsPtr)
+  exports.rgba_apply_lut_inplace(pixelsPtr, byteLen, lutPtr)
+  rgba.set(heapU8.subarray(pixelsPtr, pixelsPtr + byteLen))
   return true
 }
 

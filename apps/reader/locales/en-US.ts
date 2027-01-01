@@ -75,6 +75,17 @@ export default {
   'reader.jump_forward': 'Jump forward (Alt+→)',
   'reader.goto_page': 'Go to page {n}',
   'reader.eink_mode': 'E-Ink Paper Mode',
+  'reader.page_browser': 'Visual Page Browser (G)',
+  'reader.page_browser_filter': 'Filter page (e.g. 12 or 10-25)...',
+  'reader.page_browser_annotated': 'Annotated',
+  'reader.scan_enhance': 'WASM Scan Enhancement',
+  'reader.scan_preset.off': 'Original',
+  'reader.scan_preset.crisp': 'Crisp Ink',
+  'reader.scan_preset.heavy': 'Heavy Scan',
+  'reader.scan_gamma': 'Ink darkening (Gamma)',
+  'reader.scan_dewatermark': 'Dewatermark / White clip',
+  'reader.scan_enhance_hint':
+    'Runs a 256-entry WASM LUT directly on rendered RGBA pixels (~9 ms/page) and remembers settings per book.',
 
   'toc.title': 'TOC',
   'toc.library': 'Library',
@@ -86,6 +97,10 @@ export default {
   'annotation.definitions': 'Definitions',
   'annotation.annotations': 'Annotations',
   'annotation.copy_as_markdown': 'Copy as Markdown',
+  'annotation.copy_markdown_short': 'Copy MD',
+  'annotation.export_obsidian': 'Export Obsidian Markdown (.md)',
+  'annotation.export_anki': 'Export Anki Flashcards (.tsv)',
+  'annotation.exported': 'Exported',
 
   'image.title': 'Image',
 
@@ -325,6 +340,21 @@ export default {
   'dictionary.match_body': 'Body match',
   'dictionary.showing_subset':
     'Showing {shown} of {total} entries — search or pick a letter to filter',
+  'dictionary.vocab_tab': 'Vocab',
+  'dictionary.vocab_search_placeholder': 'Search saved terms & quotes...',
+  'dictionary.vocab_count': '{count} saved terms',
+  'dictionary.vocab_empty':
+    'No saved terms yet. Click "Save term" in any dictionary entry or selection popup to build your personal glossary.',
+  'dictionary.vocab_remove': 'Remove from vocabulary',
+  'dictionary.save_vocab': 'Save term',
+  'dictionary.saved_vocab': 'Saved',
+  'dictionary.import_btn': 'Import',
+  'dictionary.importing': 'Importing...',
+  'dictionary.import_hint':
+    'Import StarDict (.ifo + .idx + .dict/.dict.dz), JSON, CSV, or TSV offline dictionaries',
+  'dictionary.import_success': 'Imported "{title}" ({count} entries)',
+  'dictionary.import_failed': 'Failed to import dictionary',
+  'dictionary.delete_custom': 'Delete custom dictionary',
 
   'ai_assistant.chat': 'Ask This Book',
   'ai_assistant.summarize': 'AI Summarize',
@@ -464,6 +494,8 @@ export default {
   'menu.domain_disambig': 'Context',
   'menu.save_note': 'Save as note',
   'menu.saved_note': 'Saved',
+  'menu.save_vocab': 'Save term',
+  'menu.saved_vocab': 'In vocab',
   'menu.original_text': 'Original',
   'menu.rag_sources': '{n} KB refs',
   'menu.close': 'Close',

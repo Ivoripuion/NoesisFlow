@@ -7,7 +7,7 @@
 </p>
 
 <p>
-  <strong>AI-Native Open-Source ePub & Academic PDF Reader with a 3.4 KB Hand-Assembled WebAssembly SIMD128 Engine, True E-Ink Mode, Local Hybrid RAG & Context-Aware Scholarly AI Workbench</strong>
+  <strong>AI-Native Open-Source ePub & Academic PDF Reader with a 3.5 KB Hand-Assembled WebAssembly SIMD128 Engine, True E-Ink Mode, Scan Enhancement, StarDict Support, Obsidian/Anki Export & Local Hybrid RAG Workbench</strong>
 </p>
 
 <p>
@@ -17,7 +17,7 @@
 
 <p>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-AGPL--3.0-blue.svg" alt="License: AGPL-3.0" /></a>
-  <img src="https://img.shields.io/badge/WASM%20SIMD128-3.4%20KB%20Zero--Dep-654FF0?logo=webassembly&logoColor=white" alt="WASM SIMD128 3.4 KB" />
+  <img src="https://img.shields.io/badge/WASM%20SIMD128-3.5%20KB%20Zero--Dep-654FF0?logo=webassembly&logoColor=white" alt="WASM SIMD128 3.5 KB" />
   <img src="https://img.shields.io/badge/Next.js-TypeScript-000000?logo=next.js&logoColor=white" alt="Next.js & TypeScript" />
   <img src="https://img.shields.io/badge/Node.js-%3E%3D18%20(22%20LTS)-339933?logo=node.js&logoColor=white" alt="Node.js >=18" />
   <img src="https://img.shields.io/badge/Platform-Windows%20%7C%20macOS%20%7C%20Linux%20%7C%20Docker-informational" alt="Cross-Platform" />
@@ -62,7 +62,7 @@
 Most web readers treat PDFs as an afterthought, choke when searching thousands of scholarly notes, or lock AI reading features behind cloud subscriptions. **NoesisFlow** evolves from the open-source foundation of Flow into an **AI-era deep reading workbench** — completely free, local-first, and engineered down to WebAssembly SIMD128 opcodes:
 
 - **Zero-Backend, Zero-Telemetry**: Your books, highlights, knowledge bases, and API keys stay **100% on your device**.
-- **True Binary Acceleration**: Hot paths (vector RAG Top-K, Okapi BM25 scoring, UTF-8 corpus search, PDF white-margin detection, FNV-1a hashing) execute directly in a **3,440-byte hand-assembled WebAssembly SIMD128 binary** (`flow-engine-simd.wasm`, with automatic scalar & JS fallbacks).
+- **True Binary Acceleration**: Hot paths (vector RAG Top-K, Okapi BM25 scoring, UTF-8 corpus search, PDF white-margin detection, scanned-PDF ink LUT enhancement, FNV-1a hashing) execute directly in a **3,596-byte hand-assembled WebAssembly SIMD128 binary** (`flow-engine-simd.wasm`, 11 kernels, with automatic scalar & JS fallbacks).
 - **One-Click Local Launch**: Double-click `start.bat` (Windows) or run `./start.sh` (macOS / Linux / WSL) — Node check, `pnpm` bootstrap, dependency install, and browser auto-open handled automatically.
 
 ---
@@ -71,10 +71,11 @@ Most web readers treat PDFs as an afterthought, choke when searching thousands o
 
 ### 📖 Flagship ePub + Research-Grade PDF Engine
 
-- **Unified Multi-Tab Workspace**: Read ePub and PDF books side by side with a 44 px top workspace bar, non-destructive **1-Click Home Library** (`Alt+H`), **Zen Focus Mode** (`Alt+Z`), and global **Command Palette** (`Ctrl+K`).
-- **Sioyek / Zotero-Class PDF Reading**:
-  - Horizontal paged & vertical scroll modes, single-page / dual-page spread, and smooth zoom (`Ctrl+Wheel` / pinch / fit-width / fit-page).
-  - **WASM Smart Margin Auto-Crop**: Detects non-white ink bounding boxes in `< 1 ms` to trim academic PDF whitespace automatically.
+- **Unified Multi-Tab Workspace & URL-Synced Routes**: Read ePub and PDF books side by side with a 44 px top workspace bar, bookmarkable routes (`/read/<id>?page=<N>`) that survive refresh and Browser Back/Forward, non-destructive **1-Click Home Library** (`Alt+H`), **Zen Focus Mode** (`Alt+Z`), and global **Command Palette** (`Ctrl+K`).
+- **KOReader / Sioyek / Zotero-Class PDF Reading**:
+  - Horizontal paged & vertical scroll modes, single-page / dual-page spread, smooth zoom (`Ctrl+Wheel` / pinch / fit-width / fit-page), and **Per-Book PDF Settings Persistence** (remembers zoom, fit, spread, rotation, crop, and scan settings individually per book).
+  - **WASM Smart Margin Auto-Crop & Scan Enhancement**: Detects ink bounding boxes in `< 1 ms`, and runs a 256-entry WASM LUT (`rgba_apply_lut_inplace`, ~9 ms / 14 MB page) to darken faded scanned ink and clip gray/watermarked paper backgrounds.
+  - **Visual Page Browser (`G`)**: Lazy-rendered thumbnail grid with page/range filtering, annotation badges, and 1-click jump with jump-back history (`Alt+←`).
   - **Rock-Solid Selection, Highlights & Area Snip**: PDF.js v6 Chromium/Safari selection stabilization (zero jump-to-bottom twitching), persistent color highlights & notes, region snipping, hand-pan tool (`Esc` to exit), and reading-position jump-back.
   - **Offline CJK Font & WASM Decoders**: Bundled `pdfjs-cmaps` and `pdfjs-wasm` ensure scanned & CJK academic PDFs render accurately offline.
 
@@ -83,21 +84,28 @@ Most web readers treat PDFs as an afterthought, choke when searching thousands o
 - **Zero-Flash E-Ink Theme**: Matte warm paper (`#f2efe9`) + high-contrast ink (`#1c1b19`) across the entire shell, ePubs, and PDFs with 1-click toggle from the top bar or Command Palette.
 - **Instant Light / Dark / System Switching**: GPU-accelerated dark-paper mode for PDFs without main-thread stalls, plus custom typography and reading themes.
 
-### ⚡ 3.4 KB Hand-Assembled WebAssembly SIMD128 Engine
+### ⚡ 3.5 KB Hand-Assembled WebAssembly SIMD128 Engine (11 Kernels)
 
 Compiled directly from [apps/reader/scripts/build-wasm.mjs](apps/reader/scripts/build-wasm.mjs) with **zero Rust/C++ toolchain dependencies**, isolating **3 linear-memory arenas**:
 
 1. **Vector Matrix Arena**: Persistent flat `Float32` embedding matrix executing `batch_normalize_f32`, `batch_dot_f32`, and fused `hybrid_topk_f32` (`f32x4` SIMD128).
-2. **Scratch Compute Arena**: Branchless `f32x4` Okapi `bm25_score_batch_f32`, `detect_content_bbox_rgba` smart crop, dark/e-ink pixel transforms, and `fnv1a_hash_u32`.
+2. **Scratch Compute Arena**: Branchless `f32x4` Okapi `bm25_score_batch_f32`, `detect_content_bbox_rgba` smart crop, `rgba_apply_lut_inplace` scan ink darkening & dewatermarking, dark/e-ink pixel transforms, and `fnv1a_hash_u32`.
 3. **Persistent UTF-8 Text Arena**: `ripgrep`-style dual-byte `utf8_find_simd` & `batch_search_utf8_simd` scanning **16 bytes/cycle (~6 GB/s)** with zero per-query GC allocations.
 
-### 📚 Zero-Parse `.fdict` Binary Scholarly Dictionaries (Offline)
+### 📚 Zero-Parse `.fdict` Scholarly Dictionaries + Custom StarDict Importer
 
 Pre-packaged with **2,972 bilingual academic entries** and **1,128 cross-references**, compiled into a custom 16-byte-aligned `.fdict` v2 binary format with lazy per-entry UTF-8 decoding and sub-millisecond WASM SIMD128 full-text search:
 
 - **_An Introductory Dictionary of Lacanian Psychoanalysis_** (Dylan Evans, 185 entries, EN/FR/DE/ZH)
 - **_Dictionary of Western Philosophy: English-Chinese_** (Nicholas Bunnin & Yu Jiyuan, 2,787 entries, EN/ZH)
+- **Custom Offline Dictionary Importer (StarDict / JSON / CSV / TSV)**: Import standard **StarDict** (`.ifo` + `.idx` + `.dict` / `.dict.dz` with native `DecompressionStream` gzip decompression), **JSON**, or **CSV/TSV** glossaries into IndexedDB — automatically indexed into the **WASM SIMD128 text arena** for `< 1 ms` lookup, `Ctrl+K` search, and AI translation grounding.
 - **Context-Aware Domain Disambiguation (`< 0.5 ms`)**: Automatically infers whether you are reading Psychoanalysis vs Western Philosophy from your System Prompt preset, book title, and surrounding page vocabulary — dynamically prioritizing the right dictionary entry and guiding AI translation disambiguation without losing cross-disciplinary comparisons.
+
+### 🗂 Obsidian Markdown, Anki Flashcards & Vocabulary Notebook
+
+- **1-Click Obsidian `.md` Export**: Export book annotations & saved vocabulary with clean YAML frontmatter, `[[wikilink]]` key terms, chapter-grouped blockquotes, highlight color tags, and notes.
+- **1-Click Anki `.tsv` Flashcard Export**: Generates Anki 2.1.54+ direct-import TSV decks (`#separator:tab`, `#html:true`, `#tags column:3`) from both highlights and saved dictionary terms.
+- **Built-in Vocabulary / Term Notebook**: Star any term directly from the selection dictionary popup or sidebar to save its definition and passage quote into IndexedDB.
 
 ### 🧠 Local-First Hybrid RAG Knowledge Base
 
@@ -137,7 +145,7 @@ Measured on Node.js / V8 against pure JavaScript baselines using the actual prod
 ```mermaid
 flowchart LR
   UI["Next.js + React Workspace<br/>(Home Library · ePub · PDF · E-Ink · Ctrl+K)"]
-  WASM["flow-engine-simd.wasm (3.4 KB)<br/>3 Isolated Linear Memory Arenas"]
+  WASM["flow-engine-simd.wasm (3.5 KB)<br/>3 Isolated Linear Memory Arenas"]
   A1["Arena 1: Vector Matrix<br/>f32x4 Cosine + Hybrid Top-K"]
   A2["Arena 2: Scratch Compute<br/>f32x4 BM25 · Crop BBox · FNV-1a"]
   A3["Arena 3: UTF-8 Text Corpus<br/>16 B/cycle SIMD Substring Search"]
@@ -218,7 +226,7 @@ NoesisFlow strictly separates **shareable public presets** from **private person
 | Category                                       | Storage Location                                           | Published to GitHub? | Notes                                                           |
 | ---------------------------------------------- | ---------------------------------------------------------- | :------------------: | --------------------------------------------------------------- |
 | **System Prompt Presets & Provider Templates** | `apps/reader/src/promptPresets.ts`, `AIView.tsx`           |        ✅ Yes        | Domain prompts & base URLs only — **zero API keys**             |
-| **Precompiled WASM & `.fdict` Dictionaries**   | `apps/reader/public/*.wasm`, `public/dictionaries/*.fdict` |        ✅ Yes        | Offline scholarly dictionaries & 3.4 KB SIMD engine             |
+| **Precompiled WASM & `.fdict` Dictionaries**   | `apps/reader/public/*.wasm`, `public/dictionaries/*.fdict` |        ✅ Yes        | Offline scholarly dictionaries & 3.5 KB SIMD engine             |
 | **Env Template**                               | `apps/reader/.env.local.example`                           |        ✅ Yes        | Safe empty placeholders for optional Dropbox/Sentry             |
 | **Your AI API Keys & Provider Cards**          | Browser `localStorage`                                     |       ❌ Never       | Sent directly from your browser to your configured API endpoint |
 | **Your Books, Highlights & Knowledge Bases**   | Browser `IndexedDB` / local `rags/*.db`                    |       ❌ Never       | Strictly gitignored (`rags/`, `*.db`, `*.sqlite`)               |
@@ -246,6 +254,7 @@ This scans every publishable file to guarantee **zero leaked API keys, tokens, p
 | `←` / `→`                  | Previous / Next page (ePub & Paged PDF)                          |
 | `Ctrl + Wheel` / `+` / `-` | Smooth PDF zoom in / out                                         |
 | `Ctrl + F`                 | Find in PDF / Book                                               |
+| `G`                        | Open / Close PDF Visual Page Browser (Thumbnail Grid)            |
 
 ---
 

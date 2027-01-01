@@ -1790,6 +1790,92 @@ function buildBm25ScoreBatch(useSimd) {
   return encodeFuncBody(locals, b)
 }
 
+// --- Kernel 11: rgba_apply_lut_inplace(pixelsPtr, byteLen, lutPtr) ---
+// Ultra-fast branchless 256-byte RGB LUT transform directly in WASM binary
+// for KOReader-style PDF scan enhancement (ink gamma darkening + contrast +
+// dewatermarking / gray background clipping) while preserving alpha untouched.
+function buildRgbaApplyLut() {
+  // Params: 0=pixelsPtr, 1=byteLen, 2=lutPtr
+  // Locals: 3=ptr, 4=endPtr, 5=px, 6=r, 7=g, 8=b
+  const locals = new Array(6).fill(T.i32)
+  const b = []
+
+  b.push(...localGet(0), ...localSet(3))
+  b.push(
+    ...localGet(0),
+    ...localGet(1),
+    ...i32Const(-4),
+    OP.i32_and,
+    OP.i32_add,
+    ...localSet(4),
+  )
+
+  b.push(OP.block, T.void, OP.loop, T.void)
+  b.push(...localGet(3), ...localGet(4), OP.i32_ge_u, OP.br_if, 1)
+
+  // px = i32.load(ptr)
+  b.push(...localGet(3), ...i32Load(0, 2), ...localSet(5))
+
+  // r = lut[px & 255]
+  b.push(
+    ...localGet(2),
+    ...localGet(5),
+    ...i32Const(255),
+    OP.i32_and,
+    OP.i32_add,
+    ...i32Load8u(0),
+    ...localSet(6),
+  )
+  // g = lut[(px >>> 8) & 255]
+  b.push(
+    ...localGet(2),
+    ...localGet(5),
+    ...i32Const(8),
+    OP.i32_shr_u,
+    ...i32Const(255),
+    OP.i32_and,
+    OP.i32_add,
+    ...i32Load8u(0),
+    ...localSet(7),
+  )
+  // b = lut[(px >>> 16) & 255]
+  b.push(
+    ...localGet(2),
+    ...localGet(5),
+    ...i32Const(16),
+    OP.i32_shr_u,
+    ...i32Const(255),
+    OP.i32_and,
+    OP.i32_add,
+    ...i32Load8u(0),
+    ...localSet(8),
+  )
+
+  // i32.store(ptr, r | (g << 8) | (b << 16) | (px & 0xff000000))
+  b.push(
+    ...localGet(3),
+    ...localGet(6),
+    ...localGet(7),
+    ...i32Const(8),
+    OP.i32_shl,
+    OP.i32_or,
+    ...localGet(8),
+    ...i32Const(16),
+    OP.i32_shl,
+    OP.i32_or,
+    ...localGet(5),
+    ...i32Const(-16777216), // 0xff000000
+    OP.i32_and,
+    OP.i32_or,
+    ...i32Store(0, 2),
+  )
+
+  b.push(...localGet(3), ...i32Const(4), OP.i32_add, ...localSet(3))
+  b.push(OP.br, 0, OP.end, OP.end)
+
+  return encodeFuncBody(locals, b)
+}
+
 function buildModule(useSimd) {
   const funcType = (params, results) => [
     0x60,
@@ -1835,12 +1921,14 @@ function buildModule(useSimd) {
     funcType([T.i32, T.i32, T.i32, T.i32, T.i32, T.i32, T.i32, T.i32], [T.i32]),
     // 8: bm25_score_batch_f32(4*i32, 4*f32) -> ()
     funcType([T.i32, T.i32, T.i32, T.i32, T.f32, T.f32, T.f32, T.f32], []),
+    // 9: rgba_apply_lut_inplace(i32, i32, i32) -> ()
+    funcType([T.i32, T.i32, T.i32], []),
   ]
 
   const typeSection = section(1, encodeVec(types))
   const funcSection = section(
     3,
-    encodeVec([0, 1, 2, 3, 4, 5, 3, 6, 7, 8].map((x) => uleb(x))),
+    encodeVec([0, 1, 2, 3, 4, 5, 3, 6, 7, 8, 9].map((x) => uleb(x))),
   )
   // Memory: min 16 pages (1 MiB), max 16384 pages (1 GiB)
   const memSection = section(5, encodeVec([[0x01, ...uleb(16), ...uleb(16384)]]))
@@ -1864,6 +1952,7 @@ function buildModule(useSimd) {
       exportEntry('utf8_find_simd', 0x00, 7),
       exportEntry('batch_search_utf8_simd', 0x00, 8),
       exportEntry('bm25_score_batch_f32', 0x00, 9),
+      exportEntry('rgba_apply_lut_inplace', 0x00, 10),
     ]),
   )
 
@@ -1880,6 +1969,7 @@ function buildModule(useSimd) {
       buildUtf8Find(useSimd),
       buildBatchSearchUtf8(7),
       buildBm25ScoreBatch(useSimd),
+      buildRgbaApplyLut(),
     ]),
   )
 
@@ -1926,6 +2016,7 @@ function testModule(bytes, label) {
     utf8_find_simd,
     batch_search_utf8_simd,
     bm25_score_batch_f32,
+    rgba_apply_lut_inplace,
   } = inst.exports
 
   // Grow memory to 48 MiB for test + benchmark
@@ -2261,12 +2352,31 @@ function testModule(bytes, label) {
     throw new Error(`${label} bm25 zero-tf expected 0, got ${f32[bmOutPtr / 4 + 1]}`)
   }
 
+  // 11. Test & benchmark rgba_apply_lut_inplace (KOReader-style scan gamma/dewatermark LUT)
+  const lutPtr = 1024
+  for (let i = 0; i < 256; i++) {
+    // Dewatermark >= 225 -> 255, gamma 1.8 darkening below
+    u8[lutPtr + i] = i >= 225 ? 255 : Math.round(Math.pow(i / 225, 1.8) * 255)
+  }
+  const scanTestPtr = 2048
+  u8.set([230, 228, 225, 255, 120, 120, 120, 200], scanTestPtr)
+  rgba_apply_lut_inplace(scanTestPtr, 8, lutPtr)
+  if (u8[scanTestPtr] !== 255 || u8[scanTestPtr + 1] !== 255 || u8[scanTestPtr + 2] !== 255 || u8[scanTestPtr + 3] !== 255) {
+    throw new Error(`${label} lut dewatermark failed: ${u8.slice(scanTestPtr, scanTestPtr + 4)}`)
+  }
+  if (u8[scanTestPtr + 4] !== u8[lutPtr + 120] || u8[scanTestPtr + 7] !== 200) {
+    throw new Error(`${label} lut darken/alpha failed: ${u8.slice(scanTestPtr + 4, scanTestPtr + 8)}`)
+  }
+  const tLut0 = performance.now()
+  rgba_apply_lut_inplace(65536, 1600 * 2200 * 4, lutPtr)
+  const wasmLutMs = performance.now() - tLut0
+
   console.log(
     `[OK] ${label} (${bytes.length} B) | ` +
       `norm: ${wasmNormMs.toFixed(2)}ms vs JS ${jsNormMs.toFixed(2)}ms (${(jsNormMs / wasmNormMs).toFixed(1)}x) | ` +
       `dot: ${wasmDotMs.toFixed(2)}ms vs JS ${jsDotMs.toFixed(2)}ms (${(jsDotMs / wasmDotMs).toFixed(1)}x) | ` +
       `hybridTopK: ${wasmHybridMs.toFixed(2)}ms vs JS ${jsHybridMs.toFixed(2)}ms (${(jsHybridMs / wasmHybridMs).toFixed(1)}x) | ` +
-      `utf8Search4.2MB: ${wasmSearchMs.toFixed(2)}ms | darkPage14MB: ${wasmPxMs.toFixed(2)}ms`,
+      `utf8Search4.2MB: ${wasmSearchMs.toFixed(2)}ms | scanLut14MB: ${wasmLutMs.toFixed(2)}ms`,
   )
 }
 

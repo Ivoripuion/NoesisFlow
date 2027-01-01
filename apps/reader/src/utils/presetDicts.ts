@@ -1,8 +1,11 @@
+import { db } from '../db'
 import type { SystemPromptPresetId } from '../promptPresets'
 
 import { registerWasmTextCorpus, wasmSearchTextCorpusSync } from './flowWasm'
 
 export type PresetDictionaryId = 'lacan-evans' | 'western-phil'
+
+export type DictionaryId = PresetDictionaryId | (string & Record<never, never>)
 
 export type ReadingDomain = 'psychoanalysis' | 'philosophy' | 'balanced'
 
@@ -30,19 +33,23 @@ export interface InferredDomainResult {
 }
 
 export interface PresetDictionaryMeta {
-  id: PresetDictionaryId
+  id: DictionaryId
   shortTitle: string
   title: string
   subtitle: string
   author: string
   url: string
   fdictUrl: string
-  domain: 'psychoanalysis' | 'philosophy'
+  domain: 'psychoanalysis' | 'philosophy' | 'custom'
   hasEnBody?: boolean
   approxEntries: number
+  isCustom?: boolean
+  format?: 'stardict' | 'json' | 'csv'
 }
 
-export const PRESET_DICTIONARIES: PresetDictionaryMeta[] = [
+export const PRESET_DICTIONARIES: Array<
+  PresetDictionaryMeta & { id: PresetDictionaryId }
+> = [
   {
     id: 'lacan-evans',
     shortTitle: '拉康辞典',
@@ -88,10 +95,10 @@ export interface RawDictEntry {
 }
 
 export interface DictEntry extends RawDictEntry {
-  dictId: PresetDictionaryId
+  dictId: DictionaryId
   dictShortTitle: string
   dictTitle: string
-  /** Globally unique key across all preset dictionaries (`${dictId}:${id}`) */
+  /** Globally unique key across all dictionaries (`${dictId}:${id}`) */
   uid: string
   /** Precomputed search fields (zero allocation per keystroke) */
   _zhLower: string
@@ -102,7 +109,7 @@ export interface DictEntry extends RawDictEntry {
 }
 
 export interface RawDictionaryPayload {
-  id: PresetDictionaryId
+  id: DictionaryId
   title: string
   subtitle: string
   author: string
@@ -634,6 +641,126 @@ function getMetaOrThrow(id: PresetDictionaryId): PresetDictionaryMeta {
 const FDICT_MAGIC = 0x54434446 // "FDCT"
 const utf8Decoder =
   typeof TextDecoder !== 'undefined' ? new TextDecoder('utf-8') : null
+const utf8Encoder =
+  typeof TextEncoder !== 'undefined' ? new TextEncoder() : null
+
+const customIndexCache = new Map<string, PresetDictionaryIndex>()
+let customLoadPromise: Promise<PresetDictionaryIndex[]> | null = null
+const customListeners = new Set<() => void>()
+
+export function subscribeCustomDictChanges(listener: () => void): () => void {
+  customListeners.add(listener)
+  return () => {
+    customListeners.delete(listener)
+  }
+}
+
+export function invalidateCustomDictCache(): void {
+  customIndexCache.clear()
+  customLoadPromise = null
+  for (const listener of customListeners) {
+    try {
+      listener()
+    } catch {
+      // ignore listener errors
+    }
+  }
+}
+
+function registerCustomDictInWasm(
+  dictId: string,
+  entries: RawDictEntry[],
+): void {
+  if (!utf8Encoder || entries.length === 0) return
+  const encodedParts: Uint8Array[] = new Array(entries.length)
+  const offsets = new Int32Array(entries.length)
+  const lengths = new Int32Array(entries.length)
+  let totalBytes = 0
+
+  for (let i = 0; i < entries.length; i++) {
+    const e = entries[i]!
+    const text = e.enBody ? `${e.body}\n${e.enBody}` : e.body || ''
+    const bytes = utf8Encoder.encode(text)
+    encodedParts[i] = bytes
+    offsets[i] = totalBytes
+    lengths[i] = bytes.byteLength
+    totalBytes += bytes.byteLength
+  }
+
+  if (totalBytes === 0) return
+  const blob = new Uint8Array(totalBytes)
+  for (let i = 0; i < encodedParts.length; i++) {
+    const part = encodedParts[i]!
+    if (part.byteLength > 0) blob.set(part, offsets[i]!)
+  }
+  void registerWasmTextCorpus(dictId, blob, offsets, lengths)
+}
+
+/**
+ * Loads all user-imported custom dictionaries (StarDict / JSON / CSV) from
+ * IndexedDB, builds searchable indexes, and registers their UTF-8 bodies into
+ * the WASM SIMD128 full-text search arena.
+ */
+export async function loadCustomDictionaryIndexes(): Promise<
+  PresetDictionaryIndex[]
+> {
+  if (typeof window === 'undefined' || !db) return []
+  if (customLoadPromise) return customLoadPromise
+
+  customLoadPromise = (async () => {
+    try {
+      const records = await db.customDicts.orderBy('createdAt').toArray()
+      const indexes: PresetDictionaryIndex[] = []
+      for (const rec of records) {
+        const cached = customIndexCache.get(rec.id)
+        if (cached) {
+          indexes.push(cached)
+          continue
+        }
+        try {
+          const parsedEntries = JSON.parse(rec.entriesJson) as RawDictEntry[]
+          if (!Array.isArray(parsedEntries) || parsedEntries.length === 0) {
+            continue
+          }
+          const meta: PresetDictionaryMeta = {
+            id: rec.id,
+            shortTitle: rec.shortTitle,
+            title: rec.title,
+            subtitle: `${rec.format.toUpperCase()} Custom Dictionary`,
+            author: rec.author || `Imported (${rec.format.toUpperCase()})`,
+            url: '',
+            fdictUrl: '',
+            domain: 'custom',
+            approxEntries: parsedEntries.length,
+            isCustom: true,
+            format: rec.format,
+          }
+          const payload: RawDictionaryPayload = {
+            id: rec.id,
+            title: rec.title,
+            subtitle: meta.subtitle,
+            author: meta.author,
+            version: 1,
+            entryCount: parsedEntries.length,
+            entries: parsedEntries,
+          }
+          const idx = buildIndex(meta, payload)
+          registerCustomDictInWasm(rec.id, parsedEntries)
+          customIndexCache.set(rec.id, idx)
+          indexes.push(idx)
+        } catch (err) {
+          console.warn(`Failed to hydrate custom dictionary ${rec.id}:`, err)
+        }
+      }
+      return indexes
+    } catch (err) {
+      console.warn('Failed to read custom dictionaries from IndexedDB:', err)
+      return []
+    }
+  })()
+
+  return customLoadPromise
+}
 
 interface BinaryBodyBacking {
   bodyBlob: Uint8Array
@@ -885,16 +1012,25 @@ export async function loadPresetDictionary(
 
 export async function loadPresetDictionaries(
   ids: PresetDictionaryId[] = ALL_PRESET_DICT_IDS,
+  includeCustom = true,
 ): Promise<PresetDictionaryIndex[]> {
-  const settled = await Promise.allSettled(
-    ids.map((id) => loadPresetDictionary(id)),
-  )
-  return settled
+  const [settled, customIndexes] = await Promise.all([
+    Promise.allSettled(ids.map((id) => loadPresetDictionary(id))),
+    includeCustom ? loadCustomDictionaryIndexes() : Promise.resolve([]),
+  ])
+  const presetIndexes = settled
     .filter(
       (r): r is PromiseFulfilledResult<PresetDictionaryIndex> =>
         r.status === 'fulfilled',
     )
     .map((r) => r.value)
+  return [...presetIndexes, ...customIndexes]
+}
+
+export async function loadAllDictionaries(
+  presetIds: PresetDictionaryId[] = ALL_PRESET_DICT_IDS,
+): Promise<PresetDictionaryIndex[]> {
+  return loadPresetDictionaries(presetIds, true)
 }
 
 export function getCachedPresetDictionary(

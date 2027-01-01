@@ -74,6 +74,17 @@ export default {
   'reader.jump_forward': '前进跳转 (Alt+→)',
   'reader.goto_page': '跳转至第 {n} 页',
   'reader.eink_mode': '水墨屏模式（E-Ink 电子纸）',
+  'reader.page_browser': '页面缩略图总览 (G)',
+  'reader.page_browser_filter': '筛选页码（如 12 或 10-25）...',
+  'reader.page_browser_annotated': '有批注',
+  'reader.scan_enhance': 'WASM 扫描件增强',
+  'reader.scan_preset.off': '原图',
+  'reader.scan_preset.crisp': '清晰加深',
+  'reader.scan_preset.heavy': '强力去灰',
+  'reader.scan_gamma': '字迹加深（Gamma）',
+  'reader.scan_dewatermark': '去灰底 / 去水印阈值',
+  'reader.scan_enhance_hint':
+    '基于 256 级 WASM 像素 LUT 实时增强扫描古籍与影印 PDF（约 9ms/页），按书籍自动记忆配置。',
 
   'toc.title': '目录',
   'toc.library': '图书馆',
@@ -85,6 +96,10 @@ export default {
   'annotation.definitions': '定义',
   'annotation.annotations': '标注',
   'annotation.copy_as_markdown': '复制为 Markdown',
+  'annotation.copy_markdown_short': '复制 MD',
+  'annotation.export_obsidian': '导出 Obsidian 笔记 (.md)',
+  'annotation.export_anki': '导出 Anki 闪卡 (.tsv)',
+  'annotation.exported': '已导出',
 
   'image.title': '图片',
 
@@ -310,6 +325,21 @@ export default {
   'dictionary.match_body': '正文命中',
   'dictionary.showing_subset':
     '已展示前 {shown} / {total} 条，输入关键词或点击字母筛选',
+  'dictionary.vocab_tab': '术语本',
+  'dictionary.vocab_search_placeholder': '检索已收藏的术语与摘录...',
+  'dictionary.vocab_count': '已收藏 {count} 条术语',
+  'dictionary.vocab_empty':
+    '术语本还是空的。在划词查词弹窗或侧栏辞典中点击「收藏术语」，即可沉淀个人词表并一键导出到 Obsidian / Anki。',
+  'dictionary.vocab_remove': '移出术语本',
+  'dictionary.save_vocab': '收藏术语',
+  'dictionary.saved_vocab': '已收藏',
+  'dictionary.import_btn': '导入辞典',
+  'dictionary.importing': '导入中...',
+  'dictionary.import_hint':
+    '支持 StarDict（同时选择 .ifo + .idx + .dict/.dict.dz）、JSON、CSV 或 TSV 离线辞典',
+  'dictionary.import_success': '已导入《{title}》（{count} 条词条）',
+  'dictionary.import_failed': '导入辞典失败',
+  'dictionary.delete_custom': '删除自定义辞典',
 
   'ai_assistant.chat': '问这本书',
   'ai_assistant.summarize': 'AI 总结',
@@ -442,6 +472,8 @@ export default {
   'menu.domain_disambig': '语境消歧',
   'menu.save_note': '存为批注',
   'menu.saved_note': '已存批注',
+  'menu.save_vocab': '收藏术语',
+  'menu.saved_vocab': '已入术语本',
   'menu.original_text': '原文',
   'menu.rag_sources': '已参考 {n} 条知识库',
   'menu.close': '关闭',

@@ -76,6 +76,17 @@ export default {
   'reader.jump_forward': '次の位置へ進む (Alt+→)',
   'reader.goto_page': '{n} ページへ移動',
   'reader.eink_mode': 'E-Ink 電子ペーパーモード',
+  'reader.page_browser': 'ページ一覧サムネイル (G)',
+  'reader.page_browser_filter': 'ページ絞込（例: 12 または 10-25）...',
+  'reader.page_browser_annotated': '注釈あり',
+  'reader.scan_enhance': 'WASM スキャン画質補正',
+  'reader.scan_preset.off': 'オリジナル',
+  'reader.scan_preset.crisp': 'くっきり',
+  'reader.scan_preset.heavy': '強力補正',
+  'reader.scan_gamma': 'インク濃化（Gamma）',
+  'reader.scan_dewatermark': '地色・透かし除去',
+  'reader.scan_enhance_hint':
+    '256 段階 WASM LUT でスキャン PDF の文字濃化と白地補正を高速実行し、本ごとに設定を記憶します。',
 
   'toc.title': '目次',
   'toc.library': 'ライブラリ',
@@ -87,6 +98,10 @@ export default {
   'annotation.definitions': '定義',
   'annotation.annotations': '注釈',
   'annotation.copy_as_markdown': 'Markdownとしてコピー',
+  'annotation.copy_markdown_short': 'MD コピー',
+  'annotation.export_obsidian': 'Obsidian Markdown (.md) で出力',
+  'annotation.export_anki': 'Anki 単語カード (.tsv) で出力',
+  'annotation.exported': '出力済み',
 
   'image.title': '画像',
 
@@ -325,6 +340,21 @@ export default {
   'dictionary.match_body': '本文一致',
   'dictionary.showing_subset':
     '{total} 件中先頭 {shown} 件を表示（検索または頭文字で絞込）',
+  'dictionary.vocab_tab': '単語帳',
+  'dictionary.vocab_search_placeholder': '保存した用語・抜粋を検索...',
+  'dictionary.vocab_count': '保存済み {count} 件',
+  'dictionary.vocab_empty':
+    'まだ用語が保存されていません。辞典ポップアップまたはサイドバーから「用語を保存」すると、Obsidian / Anki に一括出力できます。',
+  'dictionary.vocab_remove': '単語帳から削除',
+  'dictionary.save_vocab': '用語を保存',
+  'dictionary.saved_vocab': '保存済み',
+  'dictionary.import_btn': '辞典取込',
+  'dictionary.importing': '取込中...',
+  'dictionary.import_hint':
+    'StarDict（.ifo + .idx + .dict/.dict.dz を同時選択）、JSON、CSV、TSV オフライン辞典に対応',
+  'dictionary.import_success': '「{title}」を取り込みました（{count} 項目）',
+  'dictionary.import_failed': '辞典の取り込みに失敗しました',
+  'dictionary.delete_custom': 'カスタム辞典を削除',
 
   'ai_assistant.chat': 'この本について質問',
   'ai_assistant.summarize': 'AI 要約',
@@ -464,6 +494,8 @@ export default {
   'menu.domain_disambig': '文脈判定',
   'menu.save_note': '注釈に保存',
   'menu.saved_note': '保存しました',
+  'menu.save_vocab': '用語を保存',
+  'menu.saved_vocab': '保存済み',
   'menu.original_text': '原文',
   'menu.rag_sources': 'ナレッジ {n} 件参照',
   'menu.close': '閉じる',

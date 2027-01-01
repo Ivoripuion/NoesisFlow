@@ -10,6 +10,7 @@ import React, {
 import {
   MdArrowBack,
   MdArrowForward,
+  MdAutoFixHigh,
   MdAutoStories,
   MdChevronLeft,
   MdChevronRight,
@@ -17,6 +18,7 @@ import {
   MdCropFree,
   MdCropPortrait,
   MdFilterBAndW,
+  MdGridView,
   MdMenuBook,
   MdPanTool,
   MdRotateRight,
@@ -39,6 +41,7 @@ import { PdfTab } from '../models'
 import {
   NormalizedCropBox,
   prewarmFlowWasm,
+  wasmApplyScanEnhance,
   wasmDetectContentCrop,
 } from '../utils/flowWasm'
 import { attachPdfTextLayerSelection } from '../utils/pdfSelection'
@@ -48,7 +51,9 @@ import { IconButton } from './Button'
 import { PdfAnnotations } from './PdfAnnotations'
 import {
   PdfLinkLayer,
+  PdfPageBrowser,
   PdfQuickFind,
+  PdfScanEnhancePopover,
   PdfSnipOverlay,
   PdfTextHighlights,
   computeTextLayerHighlights,
@@ -262,10 +267,14 @@ function bitmapCacheKey(
   dpr: number,
   rotation: number,
   detectCrop: boolean,
+  scanGamma: number,
+  scanWhiteClip: number,
 ): string {
   return `${pageNum}@${Math.round(scale * 1000)}@${Math.round(
     dpr * 100,
-  )}@r${rotation}@c${detectCrop ? 1 : 0}`
+  )}@r${rotation}@c${detectCrop ? 1 : 0}@g${Math.round(
+    scanGamma * 100,
+  )}@w${scanWhiteClip}`
 }
 
 function touchCache(
@@ -309,9 +318,19 @@ async function renderPageToBitmap(
   dpr: number,
   rotation: number,
   detectCrop: boolean,
+  scanGamma = 1.0,
+  scanWhiteClip = 0,
 ): Promise<CachedBitmapPage | null> {
   const store = getBitmapStore(pdf)
-  const key = bitmapCacheKey(pageNum, scale, dpr, rotation, detectCrop)
+  const key = bitmapCacheKey(
+    pageNum,
+    scale,
+    dpr,
+    rotation,
+    detectCrop,
+    scanGamma,
+    scanWhiteClip,
+  )
   const hit = touchCache(store, key)
   if (hit) return hit
 
@@ -349,6 +368,20 @@ async function renderPageToBitmap(
         viewport: canvasVp,
       } as any)
       await task.promise
+
+      // Optional KOReader-style WASM binary scan enhancement (ink gamma darkening + dewatermarking)
+      if (scanGamma > 1.01 || scanWhiteClip > 0) {
+        try {
+          const fullImg = ctx.getImageData(0, 0, width, height)
+          await wasmApplyScanEnhance(fullImg.data, {
+            gamma: scanGamma,
+            whiteClip: scanWhiteClip,
+          })
+          ctx.putImageData(fullImg, 0, 0)
+        } catch {
+          // Ignore canvas readback errors on tainted pages
+        }
+      }
 
       // Run WASM content bbox scan on a tiny 0.25x proxy surface (16x faster, < 2ms!)
       let cropBox: NormalizedCropBox | null = null
@@ -439,6 +472,8 @@ export function PdfPane({ tab, onMouseDown }: PdfPaneProps) {
     : 'light'
 
   const [showFind, setShowFind] = useState(false)
+  const [showPageBrowser, setShowPageBrowser] = useState(false)
+  const [showScanEnhance, setShowScanEnhance] = useState(false)
   const [snipMode, setSnipMode] = useState(false)
   const [handMode, setHandMode] = useState(false)
   const [spacePanning, setSpacePanning] = useState(false)
@@ -538,6 +573,8 @@ export function PdfPane({ tab, onMouseDown }: PdfPaneProps) {
         return
       }
       if (e.key === 'Escape') {
+        if (showPageBrowser) setShowPageBrowser(false)
+        if (showScanEnhance) setShowScanEnhance(false)
         if (handMode) {
           setHandMode(false)
           setIsPanning(false)
@@ -546,6 +583,16 @@ export function PdfPane({ tab, onMouseDown }: PdfPaneProps) {
         if (snipMode) {
           setSnipMode(false)
         }
+        return
+      }
+      if (
+        !e.ctrlKey &&
+        !e.metaKey &&
+        !e.altKey &&
+        e.key.toLowerCase() === 'g'
+      ) {
+        e.preventDefault()
+        setShowPageBrowser((v) => !v)
         return
       }
       if (e.altKey && e.key === 'ArrowLeft') {
@@ -587,7 +634,7 @@ export function PdfPane({ tab, onMouseDown }: PdfPaneProps) {
       window.removeEventListener('keydown', onKeyDown, true)
       window.removeEventListener('keyup', onKeyUp)
     }
-  }, [tab, handMode, snipMode])
+  }, [tab, handMode, snipMode, showPageBrowser, showScanEnhance])
 
   // Wheel & Trackpad gestures
   useEffect(() => {
@@ -726,10 +773,14 @@ export function PdfPane({ tab, onMouseDown }: PdfPaneProps) {
         tab={tab}
         eink={eink}
         showFind={showFind}
+        showPageBrowser={showPageBrowser}
+        showScanEnhance={showScanEnhance}
         snipMode={snipMode}
         handMode={handMode}
         onToggleEink={toggleEink}
         onToggleFind={() => setShowFind((v) => !v)}
+        onTogglePageBrowser={() => setShowPageBrowser((v) => !v)}
+        onToggleScanEnhance={() => setShowScanEnhance((v) => !v)}
         onToggleSnip={() => {
           setSnipMode((v) => !v)
           setHandMode(false)
@@ -840,6 +891,19 @@ export function PdfPane({ tab, onMouseDown }: PdfPaneProps) {
           <PdfQuickFind tab={tab} onClose={() => setShowFind(false)} />
         )}
 
+        {/* KOReader-style WASM Scan Enhancement Popover */}
+        {showScanEnhance && (
+          <PdfScanEnhancePopover
+            tab={tab}
+            onClose={() => setShowScanEnhance(false)}
+          />
+        )}
+
+        {/* KOReader-style Visual Page Browser Thumbnail Grid */}
+        {showPageBrowser && (
+          <PdfPageBrowser tab={tab} onClose={() => setShowPageBrowser(false)} />
+        )}
+
         {/* Zotero/Readwise Region Capture / Snip Overlay */}
         {snipMode && (
           <PdfSnipOverlay
@@ -876,10 +940,14 @@ interface PdfPaneHeaderProps {
   tab: PdfTab
   eink: boolean
   showFind: boolean
+  showPageBrowser: boolean
+  showScanEnhance: boolean
   snipMode: boolean
   handMode: boolean
   onToggleEink: () => void
   onToggleFind: () => void
+  onTogglePageBrowser: () => void
+  onToggleScanEnhance: () => void
   onToggleSnip: () => void
   onToggleHand: () => void
 }
@@ -888,10 +956,14 @@ function PdfPaneHeader({
   tab,
   eink,
   showFind,
+  showPageBrowser,
+  showScanEnhance,
   snipMode,
   handMode,
   onToggleEink,
   onToggleFind,
+  onTogglePageBrowser,
+  onToggleScanEnhance,
   onToggleSnip,
   onToggleHand,
 }: PdfPaneHeaderProps) {
@@ -903,9 +975,12 @@ function PdfPaneHeader({
     spread,
     viewMode,
     cropMargins,
+    scanGamma,
+    scanWhiteClip,
     jumpBackStack,
     jumpForwardStack,
   } = useSnapshot(tab)
+  const scanEnhanceActive = scanGamma > 1.01 || scanWhiteClip > 0
   const [pageDraft, setPageDraft] = useState(String(currentPage))
   const t = useTranslation('reader')
 
@@ -1075,6 +1150,28 @@ function PdfPaneHeader({
                 : 'text-on-surface-variant'
             }
             onClick={() => tab.toggleCropMargins()}
+          />
+          <IconButton
+            title={t('scan_enhance')}
+            Icon={MdAutoFixHigh}
+            size={17}
+            className={
+              showScanEnhance || scanEnhanceActive
+                ? 'bg-primary-container text-on-primary-container'
+                : 'text-on-surface-variant'
+            }
+            onClick={onToggleScanEnhance}
+          />
+          <IconButton
+            title={t('page_browser')}
+            Icon={MdGridView}
+            size={17}
+            className={
+              showPageBrowser
+                ? 'bg-primary-container text-on-primary-container'
+                : 'text-on-surface-variant'
+            }
+            onClick={onTogglePageBrowser}
           />
           <IconButton
             title={t('rotate')}
@@ -1293,6 +1390,8 @@ function PdfRenderer({
     viewMode,
     rotation,
     cropMargins,
+    scanGamma,
+    scanWhiteClip,
     lastFlipDir,
   } = useSnapshot(tab)
   const [baseSize, setBaseSize] = useState<{ width: number; height: number }>({
@@ -1435,6 +1534,8 @@ function PdfRenderer({
               tone={tone}
               rotation={rotation}
               cropMargins={cropMargins}
+              scanGamma={scanGamma}
+              scanWhiteClip={scanWhiteClip}
               defaultWidth={estWidth}
               defaultHeight={estHeight}
               prefetchNeighbors={idx === 0}
@@ -1477,6 +1578,8 @@ function PdfRenderer({
                 tone={tone}
                 rotation={rotation}
                 cropMargins={cropMargins}
+                scanGamma={scanGamma}
+                scanWhiteClip={scanWhiteClip}
                 defaultWidth={estWidth}
                 defaultHeight={estHeight}
                 prefetchNeighbors={pageNum === visibleCenter}
@@ -1504,6 +1607,8 @@ interface PdfPageProps {
   tone: 'light' | 'dark' | 'eink'
   rotation: number
   cropMargins: boolean
+  scanGamma: number
+  scanWhiteClip: number
   defaultWidth: number
   defaultHeight: number
   prefetchNeighbors?: boolean
@@ -1520,6 +1625,8 @@ const PdfPage: React.FC<PdfPageProps> = React.memo(function PdfPage({
   tone,
   rotation,
   cropMargins,
+  scanGamma,
+  scanWhiteClip,
   defaultWidth,
   defaultHeight,
   prefetchNeighbors,
@@ -1610,12 +1717,29 @@ const PdfPage: React.FC<PdfPageProps> = React.memo(function PdfPage({
     const store = getBitmapStore(pdf)
     const cached = touchCache(
       store,
-      bitmapCacheKey(pageNum, effectiveRenderScale, dpr, rotation, cropMargins),
+      bitmapCacheKey(
+        pageNum,
+        effectiveRenderScale,
+        dpr,
+        rotation,
+        cropMargins,
+        scanGamma,
+        scanWhiteClip,
+      ),
     )
     if (cached) {
       blitEntry(cached, effectiveRenderScale)
     }
-  }, [tab.pdf, pageNum, effectiveRenderScale, rotation, cropMargins, blitEntry])
+  }, [
+    tab.pdf,
+    pageNum,
+    effectiveRenderScale,
+    rotation,
+    cropMargins,
+    scanGamma,
+    scanWhiteClip,
+    blitEntry,
+  ])
 
   const renderPage = useCallback(async () => {
     const gen = ++genRef.current
@@ -1632,6 +1756,8 @@ const PdfPage: React.FC<PdfPageProps> = React.memo(function PdfPage({
       dpr,
       rotation,
       cropMargins,
+      scanGamma,
+      scanWhiteClip,
     )
 
     const cached = touchCache(store, key)
@@ -1644,6 +1770,8 @@ const PdfPage: React.FC<PdfPageProps> = React.memo(function PdfPage({
         dpr,
         rotation,
         cropMargins,
+        scanGamma,
+        scanWhiteClip,
       ))
 
     if (gen !== genRef.current || !entry || !canvasRef.current) return
@@ -1693,7 +1821,16 @@ const PdfPage: React.FC<PdfPageProps> = React.memo(function PdfPage({
     } catch {
       // Ignore cancelled or non-text PDF pages
     }
-  }, [tab.pdf, pageNum, effectiveRenderScale, rotation, cropMargins, blitEntry])
+  }, [
+    tab.pdf,
+    pageNum,
+    effectiveRenderScale,
+    rotation,
+    cropMargins,
+    scanGamma,
+    scanWhiteClip,
+    blitEntry,
+  ])
 
   useEffect(() => {
     void renderPage()
@@ -1737,6 +1874,8 @@ const PdfPage: React.FC<PdfPageProps> = React.memo(function PdfPage({
           dpr,
           rotation,
           cropMargins,
+          scanGamma,
+          scanWhiteClip,
         )
       }
     })()
@@ -1751,6 +1890,8 @@ const PdfPage: React.FC<PdfPageProps> = React.memo(function PdfPage({
     effectiveRenderScale,
     rotation,
     cropMargins,
+    scanGamma,
+    scanWhiteClip,
     prefetchNeighbors,
     prefetchStep,
   ])

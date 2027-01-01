@@ -7,7 +7,7 @@
 </p>
 
 <p>
-  <strong>面向 AI 时代深度阅读与学术研究的新一代开源 ePub / PDF 阅读器 · 内置 3.4 KB 手写 WASM SIMD128 二进制引擎 · 真水墨屏模式 · 本地混合 RAG 知识库与上下文消歧 AI 精读工作台</strong>
+  <strong>面向 AI 时代深度阅读与学术研究的新一代开源 ePub / PDF 阅读器 · 内置 3.5 KB 手写 WASM SIMD128 二进制引擎 · 真水墨屏与扫描件增强 · StarDict 离线辞典 · Obsidian/Anki 导出与本地混合 RAG 精读工作台</strong>
 </p>
 
 <p>
@@ -17,7 +17,7 @@
 
 <p>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-AGPL--3.0-blue.svg" alt="License: AGPL-3.0" /></a>
-  <img src="https://img.shields.io/badge/WASM%20SIMD128-3.4%20KB%20%E9%9B%B6%E4%BE%9D%E8%B5%96-654FF0?logo=webassembly&logoColor=white" alt="WASM SIMD128 3.4 KB" />
+  <img src="https://img.shields.io/badge/WASM%20SIMD128-3.5%20KB%20%E9%9B%B6%E4%BE%9D%E8%B5%96-654FF0?logo=webassembly&logoColor=white" alt="WASM SIMD128 3.5 KB" />
   <img src="https://img.shields.io/badge/Next.js-TypeScript-000000?logo=next.js&logoColor=white" alt="Next.js & TypeScript" />
   <img src="https://img.shields.io/badge/Node.js-%3E%3D18%20(22%20LTS)-339933?logo=node.js&logoColor=white" alt="Node.js >=18" />
   <img src="https://img.shields.io/badge/%E5%B9%B3%E5%8F%B0-Windows%20%7C%20macOS%20%7C%20Linux%20%7C%20Docker-informational" alt="全平台支持" />
@@ -62,7 +62,7 @@
 市面上大多数网页阅读器对 PDF 支持敷衍、检索数千条专业词条和知识库时卡顿明显，或者把 AI 伴读与云端订阅强绑定。**NoesisFlow** 源于开源阅读器 Flow，并面向 AI 时代完成了全栈重构——**完全开源、本地优先、直达 WebAssembly SIMD128 指令级加速**：
 
 - **零后端、零遥测**：你的电子书、划线批注、本地知识库与 AI API 密钥 **100% 保留在本地**，不上传任何第三方服务器。
-- **真正跑在二进制上的计算引擎**：向量混合检索 Top-K、Okapi BM25 评分、百万字级 UTF-8 全文搜索、PDF 智能白边检测、FNV-1a 指纹全部运行在仅 **3,440 字节的手写 WASM SIMD128 汇编二进制**（`flow-engine-simd.wasm`，自动兼容无 SIMD 标量版与 JS 回退）。
+- **真正跑在二进制上的计算引擎**：向量混合检索 Top-K、Okapi BM25 评分、百万字级 UTF-8 全文搜索、PDF 智能白边检测、扫描版 PDF 像素 LUT 字迹加深与去灰底、FNV-1a 指纹全部运行在仅 **3,596 字节的手写 WASM SIMD128 汇编二进制**（`flow-engine-simd.wasm`，11 个内核，自动兼容无 SIMD 标量版与 JS 回退）。
 - **开箱即用一键启动**：Windows 双击 `start.bat`，macOS / Linux / WSL 运行 `./start.sh`，自动完成 Node 检测、`pnpm` 引导、依赖安装、服务就绪探测与浏览器拉起。
 
 ---
@@ -71,10 +71,11 @@
 
 ### 📖 旗舰级 ePub + 学术级 PDF 统一阅读架构
 
-- **现代工作台布局**：44px 极简顶部工作栏、多标签并行阅读、非破坏性 **一键返回书库主页**（`Alt+H`）、**禅意专注模式**（`Alt+Z`）与全局 **命令面板**（`Ctrl+K`）。
-- **对标 Sioyek / Zotero 的 PDF 精读体验**：
-  - 同时支持**左右翻页**与**上下连续滚动**，单页 / 双页对开、丝滑滚轮/手势缩放与适宽/适页切换。
-  - **WASM 智能去白边（Smart Crop）**：`< 1 ms` 自动识别页面非空白墨迹边界，学术论文排版阅读视野最大化。
+- **现代工作台布局与 URL 双向路由**：44px 极简顶部工作栏、多标签并行阅读、URL 实时同步 `/read/<id>?page=<N>`（刷新稳留当前书页且支持浏览器前进/后退）、非破坏性 **一键返回书库主页**（`Alt+H`）、**禅意专注模式**（`Alt+Z`）与全局 **命令面板**（`Ctrl+K`）。
+- **对标 KOReader / Sioyek / Zotero 的 PDF 精读体验**：
+  - 同时支持**左右翻页**与**上下连续滚动**，单页 / 双页对开、丝滑滚轮/手势缩放与适宽/适页切换，并支持 **按书独立持久化记忆 PDF 排版参数**（缩放、翻页模式、旋转、裁边与扫描增强参数互不串台）。
+  - **WASM 智能去白边 & 扫描件增强（字迹加深 + 去灰底/水印）**：`< 1 ms` 识别墨迹边界自动裁边；内置 256 级 WASM RGBA LUT 内核（`rgba_apply_lut_inplace`，~9ms/页）实时增强影印古籍与发灰扫描 PDF。
+  - **页面缩略图总览（Visual Page Browser，快捷键 `G`）**：懒加载缩略图网格视图，支持页码/区间筛选、批注徽章过滤与一键跳转（保留 `Alt+←` 回跳历史）。
   - **丝滑防跳选划词、彩色批注与区域截图**：内置 PDF.js v6 Chromium/Safari 选区锚点稳定器（彻底消除鼠标一抖跳选页底）、持久化高亮批注、框选截图、抓手拖拽（按 `Esc` 秒切回选字）与阅读位置一键回跳。
   - **内置离线 CJK 字库与 WASM 解码器**：自带 `pdfjs-cmaps` 与 `pdfjs-wasm`，中文古籍/扫描版学术 PDF 离线也能清晰渲染。
 
@@ -83,21 +84,28 @@
 - **零闪屏水墨屏模式**：柔和暖白纸面（`#f2efe9`）+ 锐利墨色文字（`#1c1b19`），贯穿全局 UI、ePub 与 PDF，顶部栏与命令面板一键切换。
 - **日间 / 夜间 / 跟随系统瞬切**：PDF 夜间护眼走零主线程阻塞的 GPU 滤镜管线，配合自定义字体、行高、字重与护眼配色方案。
 
-### ⚡ 3.4 KB 手写 WebAssembly SIMD128 计算引擎
+### ⚡ 3.5 KB 手写 WebAssembly SIMD128 计算引擎（11 个内核）
 
 由 [apps/reader/scripts/build-wasm.mjs](apps/reader/scripts/build-wasm.mjs) 直接编码生成，**无需安装 Rust / C++ 工具链**，运行时维护 **3 块隔离的 WASM 线性内存池**：
 
 1. **向量矩阵池**：常驻扁平 `Float32` 向量矩阵，执行 `f32x4` SIMD128 归一化、批量点积与融合混合检索 `hybrid_topk_f32`。
-2. **高速暂存算力池**：执行无分支 `f32x4` Okapi BM25 批量评分 `bm25_score_batch_f32`、PDF 墨迹包围盒检测、像素滤镜与 `fnv1a_hash_u32`。
+2. **高速暂存算力池**：执行无分支 `f32x4` Okapi BM25 批量评分 `bm25_score_batch_f32`、PDF 墨迹包围盒检测、`rgba_apply_lut_inplace` 扫描件去灰加深、像素滤镜与 `fnv1a_hash_u32`。
 3. **常驻 UTF-8 文本池**：采用类 `ripgrep` 首尾双字节 `utf8_find_simd` / `batch_search_utf8_simd`，**每周期并行扫描 16 字节（~6 GB/s）**，检索全程零 JS 字符串 GC 抖动。
 
-### 📚 零解析 `.fdict` 二进制学术词典（预置离线版）
+### 📚 零解析 `.fdict` 学术词典 + 自定义 StarDict 离线辞典导入
 
 预置 **2,972 条专业中英法德双语词条** 与 **1,128 条交叉互参**，打包为自研 16 字节对齐 `.fdict` v2 二进制格式，支持单条按需惰性 UTF-8 解码与毫秒级 WASM SIMD128 全文检索：
 
 - **《拉康精神分析介绍性辞典》**（迪伦·埃文斯，185 条核心词条，中/英/法/德对照）
 - **《西方哲学英汉对照辞典》**（布宁 & 余纪元，2,787 条哲学词条，中英双语释义）
+- **自定义离线辞典导入（StarDict / JSON / CSV / TSV）**：支持直接导入标准 **StarDict**（`.ifo` + `.idx` + `.dict` / `.dict.dz` 浏览器原生 gzip 解压）、**JSON** 或 **CSV/TSV** 个人术语库至 IndexedDB，自动接入 **WASM SIMD128 文本检索池**，毫秒级全文检索并自动辅助 AI 翻译与解读。
 - **上下文学科自动消歧（`< 0.5 ms`）**：融合当前 System Prompt 预设、书名元数据与周边页面特征术语密度，自动判断当前文献属于「精神分析」还是「西方哲学」，离线查词与 AI 翻译均自动优先匹配对应学科释义，同时保留跨学科词条一键对比。
+
+### 🗂 Obsidian 笔记、Anki 闪卡一键导出 & 个人术语本
+
+- **一键导出 Obsidian Markdown（`.md`）**：自动生成规范 YAML Frontmatter、`[[双链]]` 术语列表、按章节分组的高亮引用块、颜色标签与个人批注，零改造直接落库 Obsidian / Logseq。
+- **一键导出 Anki 闪卡（`.tsv`）**：生成 Anki 2.1.54+ 原生直导 TSV 牌组（`#separator:tab`、`#html:true`、`#tags column:3`），读书划线批注与个人术语本均可一键制卡复习。
+- **内置个人术语本（Vocab Notebook）**：在划词词典弹窗或侧栏辞典一键收藏术语与原文语境摘录，持久化至 IndexedDB 并支持随时检索与批量导出。
 
 ### 🧠 本地优先混合 RAG 知识库（无 Embedding API 也能用）
 
@@ -137,7 +145,7 @@
 ```mermaid
 flowchart LR
   UI["Next.js + React 旗舰工作台<br/>(书库主页 · ePub · PDF · 水墨屏 · Ctrl+K)"]
-  WASM["flow-engine-simd.wasm (3.4 KB)<br/>3 块隔离 WASM 线性内存池"]
+  WASM["flow-engine-simd.wasm (3.5 KB)<br/>3 块隔离 WASM 线性内存池"]
   A1["内存池 1：向量矩阵<br/>f32x4 余弦 + 融合混合 Top-K"]
   A2["内存池 2：高速暂存<br/>f32x4 BM25 · 智能裁边 · FNV-1a"]
   A3["内存池 3：UTF-8 文本语料<br/>每周期 16 字节 SIMD 全文搜索"]
@@ -218,7 +226,7 @@ _（无需提前手写 `.env.local` 即可直接构建并运行。）_
 | 配置 / 数据类别                       | 存放位置                                                   | 是否发布到 GitHub | 说明                                                         |
 | ------------------------------------- | ---------------------------------------------------------- | :---------------: | ------------------------------------------------------------ |
 | **学术 System Prompt 预设与模型模板** | `apps/reader/src/promptPresets.ts`、`AIView.tsx`           |     ✅ 已预置     | 仅含学术方法论提示词与公开 API 地址，**不含任何密钥**        |
-| **预编译 WASM 与 `.fdict` 学术词典**  | `apps/reader/public/*.wasm`、`public/dictionaries/*.fdict` |     ✅ 已预置     | 开箱即用的离线专业词典与 3.4 KB SIMD 计算引擎                |
+| **预编译 WASM 与 `.fdict` 学术词典**  | `apps/reader/public/*.wasm`、`public/dictionaries/*.fdict` |     ✅ 已预置     | 开箱即用的离线专业词典与 3.5 KB SIMD 计算引擎                |
 | **环境变量示例模板**                  | `apps/reader/.env.local.example`                           |     ✅ 已预置     | 仅保留空占位符与注释说明（Dropbox 同步 / Sentry 均默认关闭） |
 | **个人 AI API Key 与供应商卡片**      | 浏览器 `localStorage`                                      |    ❌ 绝不发布    | 在界面「AI 设置」中配置，仅从浏览器直连你指定的接口          |
 | **个人书库、批注与本地知识库**        | 浏览器 `IndexedDB` / 本地 `rags/*.db`                      |    ❌ 绝不发布    | 已被 `.gitignore` 与 `.dockerignore` 严格排除                |
@@ -246,6 +254,7 @@ pnpm check:release
 | `←` / `→`                 | 上一页 / 下一页（ePub 与分页模式 PDF）                          |
 | `Ctrl + 滚轮` / `+` / `-` | PDF 平滑放大 / 缩小                                             |
 | `Ctrl + F`                | PDF / 书内全文检索                                              |
+| `G`                       | 打开 / 关闭 PDF 页面缩略图总览（Visual Page Browser）           |
 
 ---
 
@@ -285,7 +294,7 @@ NoesisFlow/
 
 ## 🙏 致谢与开源协议
 
-- **NoesisFlow** 源于开源项目 [pacexy/flow](https://github.com/pacexy/flow)，并面向 AI 时代进行了全方位演进：新增学术级 PDF 阅读与防跳选套件、真水墨屏模式、手写 3.4 KB WebAssembly SIMD128 二进制引擎、`.fdict` 零解析二进制学术词典与上下文学科消歧、现代书库与命令面板架构以及离线可用混合 RAG 与 AI 伴读工作台。
+- **NoesisFlow** 源于开源项目 [pacexy/flow](https://github.com/pacexy/flow)，并面向 AI 时代进行了全方位演进：新增学术级 PDF 阅读与防跳选套件、真水墨屏模式、手写 3.5 KB WebAssembly SIMD128 二进制引擎、`.fdict` 零解析二进制学术词典与上下文学科消歧、现代书库与命令面板架构以及离线可用混合 RAG 与 AI 伴读工作台。
 - 感谢 [Next.js](https://nextjs.org/)、[PDF.js](https://mozilla.github.io/pdf.js/)、[epub.js](https://github.com/futurepress/epub.js/)、[sql.js](https://sql.js.org/) 与 [Dexie.js](https://dexie.org/) 等优秀开源基石。
 - 本项目采用 **[GNU Affero General Public License v3.0 (AGPL-3.0)](LICENSE)** 协议开源。
 

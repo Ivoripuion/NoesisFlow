@@ -1,6 +1,6 @@
 import { atom, useRecoilState, useSetRecoilState } from 'recoil'
 
-import type { PresetDictionaryId } from '../utils/presetDicts'
+import type { DictionaryId } from '../utils/presetDicts'
 
 export type Action =
   | 'toc'
@@ -19,7 +19,7 @@ export const actionState = atom<Action | undefined>({
 })
 
 export interface DictionaryJumpTarget {
-  dictId?: PresetDictionaryId | 'all'
+  dictId?: DictionaryId | 'all'
   entryId?: string
 }
 

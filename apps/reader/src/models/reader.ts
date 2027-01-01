@@ -589,6 +589,10 @@ export class PdfTab extends BaseTab {
   viewMode: 'paged' | 'scroll' = 'paged'
   rotation: 0 | 90 | 180 | 270 = 0
   cropMargins = false
+  /** KOReader-style WASM scan enhancement: ink darkening gamma (1.0 = off, 1.4..2.4) */
+  scanGamma = 1.0
+  /** KOReader-style WASM scan enhancement: gray background dewatermarking (0 = off, 15..55) */
+  scanWhiteClip = 0
   lastFlipDir: -1 | 0 | 1 = 0
   jumpBackStack: number[] = []
   jumpForwardStack: number[] = []
@@ -603,6 +607,32 @@ export class PdfTab extends BaseTab {
 
   constructor(public book: BookRecord) {
     super(book.id, book.name)
+    const saved = book.configuration?.pdf
+    if (saved) {
+      if (saved.fitMode) this.fitMode = saved.fitMode
+      if (saved.scale && saved.scale >= 0.25 && saved.scale <= 5) {
+        this.scale = saved.scale
+      }
+      if (saved.viewMode) this.viewMode = saved.viewMode
+      if (saved.spread) this.spread = saved.spread
+      if (
+        saved.rotation === 0 ||
+        saved.rotation === 90 ||
+        saved.rotation === 180 ||
+        saved.rotation === 270
+      ) {
+        this.rotation = saved.rotation
+      }
+      if (typeof saved.cropMargins === 'boolean') {
+        this.cropMargins = saved.cropMargins
+      }
+      if (typeof saved.scanGamma === 'number') {
+        this.scanGamma = Math.max(1.0, Math.min(2.6, saved.scanGamma))
+      }
+      if (typeof saved.scanWhiteClip === 'number') {
+        this.scanWhiteClip = Math.max(0, Math.min(70, saved.scanWhiteClip))
+      }
+    }
   }
 
   get location(): Location | undefined {
@@ -1046,14 +1076,41 @@ export class PdfTab extends BaseTab {
     }
   }
 
+  private persistPdfConfig() {
+    const prevCfg = snapshot(this.book.configuration ?? {})
+    this.updateBook({
+      configuration: {
+        ...prevCfg,
+        pdf: {
+          scale: this.scale,
+          fitMode: this.fitMode,
+          viewMode: this.viewMode,
+          spread: this.spread,
+          rotation: this.rotation,
+          cropMargins: this.cropMargins,
+          scanGamma: this.scanGamma,
+          scanWhiteClip: this.scanWhiteClip,
+        },
+      },
+    })
+  }
+
   rotateCW() {
     this.rotation = ((this.rotation + 90) % 360) as 0 | 90 | 180 | 270
+    this.persistPdfConfig()
     if (this.fitMode !== 'custom') void this.applyFit()
   }
 
   toggleCropMargins() {
     this.cropMargins = !this.cropMargins
+    this.persistPdfConfig()
     if (this.fitMode !== 'custom') void this.applyFit()
+  }
+
+  setScanEnhance(gamma: number, whiteClip: number) {
+    this.scanGamma = Math.max(1.0, Math.min(2.6, Number(gamma.toFixed(2))))
+    this.scanWhiteClip = Math.max(0, Math.min(70, Math.round(whiteClip)))
+    this.persistPdfConfig()
   }
 
   async applyFitWidth() {
@@ -1065,6 +1122,7 @@ export class PdfTab extends BaseTab {
     this._fitGen++
     this.fitMode = 'custom'
     this.scale = Math.max(0.25, Math.min(Number(scale.toFixed(3)), 5))
+    this.persistPdfConfig()
   }
 
   zoomBy(factor: number) {
@@ -1081,6 +1139,7 @@ export class PdfTab extends BaseTab {
 
   setFitMode(mode: 'page' | 'width') {
     this.fitMode = mode
+    this.persistPdfConfig()
     void this.applyFit()
   }
 
@@ -1098,6 +1157,7 @@ export class PdfTab extends BaseTab {
     ) {
       this.currentPage = this.currentPage - 1
     }
+    this.persistPdfConfig()
     if (this.fitMode !== 'custom') void this.applyFit()
   }
 
@@ -1109,6 +1169,7 @@ export class PdfTab extends BaseTab {
     } else if (mode === 'paged' && this.fitMode === 'width') {
       this.fitMode = 'page'
     }
+    this.persistPdfConfig()
     if (this.fitMode !== 'custom') void this.applyFit()
   }
 

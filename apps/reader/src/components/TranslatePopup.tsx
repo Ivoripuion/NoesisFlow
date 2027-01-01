@@ -14,6 +14,8 @@ import {
   MdPushPin,
   MdQuestionAnswer,
   MdRefresh,
+  MdStar,
+  MdStarBorder,
   MdStop,
   MdTranslate,
 } from 'react-icons/md'
@@ -31,12 +33,14 @@ import {
 } from '../hooks'
 import { scale } from '../platform'
 import { resolveSystemPrompt } from '../promptPresets'
+import { isVocabSaved, saveVocabItem } from '../utils/exportNotes'
 import {
   DictEntry,
   formatDictContextForAI,
   formatEntryTermsLine,
   InferredDomainResult,
   inferReadingDomain,
+  loadCustomDictionaryIndexes,
   loadPresetDictionaries,
   loadPresetDictionary,
   PresetDictionaryIndex,
@@ -111,6 +115,7 @@ export const TranslatePopup: React.FC<TranslatePopupProps> = ({
   )
   const [copied, setCopied] = useState(false)
   const [savedNote, setSavedNote] = useState(false)
+  const [savedVocab, setSavedVocab] = useState(false)
   const [pinned, setPinned] = useState(false)
   const [dragPos, setDragPos] = useState<{ left: number; top: number } | null>(
     null,
@@ -244,9 +249,13 @@ export const TranslatePopup: React.FC<TranslatePopupProps> = ({
     }
 
     const loaded: PresetDictionaryIndex[] = []
-    loadPresetDictionary('lacan-evans')
-      .then((lacanIdx) => {
-        loaded.push(lacanIdx)
+    Promise.all([
+      loadPresetDictionary('lacan-evans').catch(() => null),
+      loadCustomDictionaryIndexes().catch(() => []),
+    ])
+      .then(([lacanIdx, customIdxs]) => {
+        if (lacanIdx) loaded.push(lacanIdx)
+        if (customIdxs.length > 0) loaded.push(...customIdxs)
         applyIndexes([...loaded])
         if (!cancelled) setDictLoading(false)
         return loadPresetDictionary('western-phil')
@@ -262,6 +271,24 @@ export const TranslatePopup: React.FC<TranslatePopupProps> = ({
       cancelled = true
     }
   }, [text, bookTitle, surroundingText, config.systemPromptPreset])
+
+  useEffect(() => {
+    let cancelled = false
+    if (!activeDictEntry) {
+      setSavedVocab(false)
+      return
+    }
+    isVocabSaved(activeDictEntry.zh, activeDictEntry.dictTitle)
+      .then((saved) => {
+        if (!cancelled) setSavedVocab(saved)
+      })
+      .catch(() => {
+        if (!cancelled) setSavedVocab(false)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [activeDictEntry])
 
   const stopModeStream = useCallback((targetMode: AIStreamMode) => {
     const rafId = rafMapRef.current[targetMode]
@@ -559,6 +586,20 @@ export const TranslatePopup: React.FC<TranslatePopupProps> = ({
     setSavedNote(true)
     setTimeout(() => setSavedNote(false), 1800)
   }, [onSaveAsNote, exportableText])
+
+  const handleSaveToVocab = useCallback(async () => {
+    if (!activeDictEntry) return
+    const saved = await saveVocabItem({
+      term: activeDictEntry.zh,
+      dictTitle: activeDictEntry.dictTitle,
+      termsLine: formatEntryTermsLine(activeDictEntry) || undefined,
+      definition: activeDictEntry.body || activeDictEntry.enBody || '',
+      quote: text.trim() || undefined,
+      bookTitle,
+      page: activeDictEntry.page > 0 ? activeDictEntry.page : undefined,
+    })
+    if (saved) setSavedVocab(true)
+  }, [activeDictEntry, bookTitle, text])
 
   const handleOpenInSidebarDict = useCallback(
     (entry: DictEntry) => {
@@ -876,8 +917,10 @@ export const TranslatePopup: React.FC<TranslatePopupProps> = ({
                       {activeDictEntry.zh}
                     </span>
                     <span className="bg-surface-variant text-on-surface-variant rounded px-1.5 py-0.5 text-[10px]">
-                      {activeDictEntry.dictShortTitle} · p.
-                      {activeDictEntry.page}
+                      {activeDictEntry.dictShortTitle}
+                      {activeDictEntry.page > 0
+                        ? ` · p.${activeDictEntry.page}`
+                        : ''}
                     </span>
                   </div>
                   <div className="flex flex-wrap gap-1">
@@ -1096,6 +1139,21 @@ export const TranslatePopup: React.FC<TranslatePopupProps> = ({
               >
                 {copied ? <MdCheck size={14} /> : <MdContentCopy size={14} />}
                 <span>{copied ? t('copied') : t('copy')}</span>
+              </button>
+            )}
+            {showActions && mode === 'dictionary' && activeDictEntry && (
+              <button
+                type="button"
+                onClick={handleSaveToVocab}
+                className={clsx(
+                  'typescale-body-small inline-flex items-center gap-1 rounded-md px-2 py-1 transition-colors',
+                  savedVocab
+                    ? 'text-amber-600 dark:text-amber-400'
+                    : 'text-on-surface-variant hover:bg-on-surface/5 hover:text-on-surface',
+                )}
+              >
+                {savedVocab ? <MdStar size={14} /> : <MdStarBorder size={14} />}
+                <span>{savedVocab ? t('saved_vocab') : t('save_vocab')}</span>
               </button>
             )}
             {showActions && onSaveAsNote && (

@@ -1,15 +1,24 @@
 import clsx from 'clsx'
+import { useLiveQuery } from 'dexie-react-hooks'
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   MdArrowBack,
   MdArrowForward,
+  MdBookmark,
   MdCheck,
   MdClear,
   MdContentCopy,
+  MdDeleteOutline,
+  MdDescription,
   MdMenuBook,
+  MdSchool,
   MdSearch,
+  MdStar,
+  MdStarBorder,
+  MdUploadFile,
 } from 'react-icons/md'
 
+import { db, VocabRecord } from '@flow/reader/db'
 import {
   useDictionaryJump,
   useSetAction,
@@ -18,15 +27,28 @@ import {
 import { reader } from '@flow/reader/models'
 import { copy } from '@flow/reader/utils'
 import {
+  deleteCustomDictionary,
+  importCustomDictionaryFiles,
+} from '@flow/reader/utils/customDicts'
+import {
+  buildVocabAnkiTsv,
+  buildVocabObsidianMarkdown,
+  deleteVocabItem,
+  downloadTextFile,
+  isVocabSaved,
+  saveVocabItem,
+} from '@flow/reader/utils/exportNotes'
+import {
   ALL_PRESET_DICT_IDS,
   DictEntry,
+  DictionaryId,
   formatEntryTermsLine,
   loadPresetDictionaries,
   normalizeDictKey,
   PRESET_DICTIONARIES,
-  PresetDictionaryId,
   PresetDictionaryIndex,
   searchInIndexes,
+  subscribeCustomDictChanges,
 } from '@flow/reader/utils/presetDicts'
 
 import { Pane, PaneView, PaneViewProps } from '../base'
@@ -42,11 +64,13 @@ const OCR_REF_ALIASES: Record<string, string> = {
   'objet a': 'objet petit a',
 }
 
-type ScopeFilter = 'all' | PresetDictionaryId
+const EMPTY_VOCAB: VocabRecord[] = []
+
+type ScopeFilter = 'all' | 'vocab' | DictionaryId
 type LangViewMode = 'zh' | 'bilingual' | 'en'
 
 interface HistoryItem {
-  dictId: PresetDictionaryId
+  dictId: DictionaryId
   entryId: string
 }
 
@@ -56,10 +80,15 @@ export const DictionaryView: React.FC<PaneViewProps> = (props) => {
   const [jumpTarget, setJumpTarget] = useDictionaryJump()
 
   const [indexesMap, setIndexesMap] = useState<
-    Partial<Record<PresetDictionaryId, PresetDictionaryIndex>>
+    Record<string, PresetDictionaryIndex>
   >({})
+  const [orderedIds, setOrderedIds] = useState<DictionaryId[]>([])
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState('')
+  const [importStatus, setImportStatus] = useState<{
+    kind: 'idle' | 'importing' | 'success' | 'error'
+    message?: string
+  }>({ kind: 'idle' })
   const [scope, setScope] = useState<ScopeFilter>('all')
   const [query, setQuery] = useState('')
   const [activeLetter, setActiveLetter] = useState<string>('')
@@ -67,22 +96,35 @@ export const DictionaryView: React.FC<PaneViewProps> = (props) => {
   const [history, setHistory] = useState<HistoryItem[]>([])
   const [historyPos, setHistoryPos] = useState(-1)
   const [copied, setCopied] = useState(false)
+  const [entrySavedVocab, setEntrySavedVocab] = useState(false)
+  const [vocabExported, setVocabExported] = useState<'md' | 'anki' | null>(null)
   const detailScrollRef = useRef<HTMLDivElement>(null)
+  const fileInputRef = useRef<HTMLInputElement>(null)
 
-  useEffect(() => {
+  const vocabItems =
+    useLiveQuery(
+      () => (db ? db.vocab.orderBy('createdAt').reverse().toArray() : []),
+      [],
+    ) ?? EMPTY_VOCAB
+
+  const reloadDictionaries = useCallback((showLoading = false) => {
     let cancelled = false
-    setLoading(true)
-    loadPresetDictionaries(ALL_PRESET_DICT_IDS)
+    if (showLoading) setLoading(true)
+    loadPresetDictionaries(ALL_PRESET_DICT_IDS, true)
       .then((loaded) => {
         if (cancelled) return
-        const next: Partial<Record<PresetDictionaryId, PresetDictionaryIndex>> =
-          {}
+        const next: Record<string, PresetDictionaryIndex> = {}
+        const ids: DictionaryId[] = []
         for (const idx of loaded) {
           next[idx.meta.id] = idx
+          ids.push(idx.meta.id)
         }
         setIndexesMap(next)
+        setOrderedIds(ids)
         if (loaded.length === 0) {
           setLoadError('Failed to load preset dictionaries')
+        } else {
+          setLoadError('')
         }
       })
       .catch((err) => {
@@ -100,20 +142,37 @@ export const DictionaryView: React.FC<PaneViewProps> = (props) => {
     }
   }, [])
 
+  useEffect(() => {
+    const cancel = reloadDictionaries(true)
+    const unsub = subscribeCustomDictChanges(() => {
+      reloadDictionaries(false)
+    })
+    return () => {
+      cancel()
+      unsub()
+    }
+  }, [reloadDictionaries])
+
   const loadedIndexes = useMemo(() => {
-    return ALL_PRESET_DICT_IDS.map((id) => indexesMap[id]).filter(
-      (idx): idx is PresetDictionaryIndex => Boolean(idx),
-    )
-  }, [indexesMap])
+    return orderedIds
+      .map((id) => indexesMap[id])
+      .filter((idx): idx is PresetDictionaryIndex => Boolean(idx))
+  }, [orderedIds, indexesMap])
+
+  const customIndexes = useMemo(
+    () => loadedIndexes.filter((idx) => idx.meta.isCustom),
+    [loadedIndexes],
+  )
 
   const activeIndexes = useMemo(() => {
+    if (scope === 'vocab') return []
     if (scope === 'all') return loadedIndexes
     const single = indexesMap[scope]
     return single ? [single] : []
   }, [scope, loadedIndexes, indexesMap])
 
   const openEntry = useCallback(
-    (dictId: PresetDictionaryId, entryId: string) => {
+    (dictId: DictionaryId, entryId: string) => {
       setHistory((prev) => {
         const sliced = prev.slice(0, historyPos + 1)
         const last = sliced[sliced.length - 1]
@@ -127,7 +186,7 @@ export const DictionaryView: React.FC<PaneViewProps> = (props) => {
     [historyPos],
   )
 
-  // Handle external navigation (from TranslatePopup or KBView)
+  // Handle external navigation (from TranslatePopup, CommandPalette, or KBView)
   useEffect(() => {
     if (!jumpTarget || loadedIndexes.length === 0) return
     if (jumpTarget.dictId) {
@@ -183,7 +242,22 @@ export const DictionaryView: React.FC<PaneViewProps> = (props) => {
       detailScrollRef.current.scrollTop = 0
     }
     setCopied(false)
-  }, [currentEntry?.uid])
+    let cancelled = false
+    if (!currentEntry) {
+      setEntrySavedVocab(false)
+      return
+    }
+    isVocabSaved(currentEntry.zh, currentEntry.dictTitle)
+      .then((saved) => {
+        if (!cancelled) setEntrySavedVocab(saved)
+      })
+      .catch(() => {
+        if (!cancelled) setEntrySavedVocab(false)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [currentEntry])
 
   const availableLetters = useMemo(() => {
     const set = new Set<string>()
@@ -214,6 +288,18 @@ export const DictionaryView: React.FC<PaneViewProps> = (props) => {
     )
   }, [activeIndexes, deferredQuery, activeLetter])
 
+  const filteredVocab = useMemo(() => {
+    const q = deferredQuery.trim().toLowerCase()
+    if (!q) return vocabItems
+    return vocabItems.filter(
+      (item) =>
+        item.term.toLowerCase().includes(q) ||
+        (item.termsLine?.toLowerCase().includes(q) ?? false) ||
+        item.definition.toLowerCase().includes(q) ||
+        (item.bookTitle?.toLowerCase().includes(q) ?? false),
+    )
+  }, [vocabItems, deferredQuery])
+
   const totalEntriesCount = useMemo(
     () => activeIndexes.reduce((sum, idx) => sum + idx.entries.length, 0),
     [activeIndexes],
@@ -232,9 +318,10 @@ export const DictionaryView: React.FC<PaneViewProps> = (props) => {
 
   const handleCopyEntry = useCallback(() => {
     if (!currentEntry) return
+    const pageTag = currentEntry.page > 0 ? `p.${currentEntry.page}` : ''
     const header = `${currentEntry.zh} (${formatEntryTermsLine(
       currentEntry,
-    )}) — 《${currentEntry.dictTitle}》p.${currentEntry.page}`
+    )}) — 《${currentEntry.dictTitle}》${pageTag}`
     const sections = [header]
     if (currentEntry.body && langView !== 'en') sections.push(currentEntry.body)
     if (currentEntry.enBody && langView !== 'zh')
@@ -243,6 +330,20 @@ export const DictionaryView: React.FC<PaneViewProps> = (props) => {
     setCopied(true)
     setTimeout(() => setCopied(false), 1600)
   }, [currentEntry, langView])
+
+  const handleSaveEntryVocab = useCallback(async () => {
+    if (!currentEntry) return
+    const activeTab = reader.focusedDocumentTab
+    const saved = await saveVocabItem({
+      term: currentEntry.zh,
+      dictTitle: currentEntry.dictTitle,
+      termsLine: formatEntryTermsLine(currentEntry) || undefined,
+      definition: currentEntry.body || currentEntry.enBody || '',
+      bookTitle: activeTab?.book.name,
+      page: currentEntry.page > 0 ? currentEntry.page : undefined,
+    })
+    if (saved) setEntrySavedVocab(true)
+  }, [currentEntry])
 
   const handleSearchInActiveBook = useCallback(() => {
     if (!currentEntry) return
@@ -253,6 +354,66 @@ export const DictionaryView: React.FC<PaneViewProps> = (props) => {
     activeTab.setKeyword(primaryZh)
   }, [currentEntry, setAction])
 
+  const handleImportFiles = useCallback(
+    async (e: React.ChangeEvent<HTMLInputElement>) => {
+      const files = e.target.files
+      if (!files || files.length === 0) return
+      setImportStatus({ kind: 'importing' })
+      try {
+        const record = await importCustomDictionaryFiles(files)
+        setScope(record.id)
+        setHistory([])
+        setHistoryPos(-1)
+        setImportStatus({
+          kind: 'success',
+          message: t('import_success')
+            .replace('{title}', record.title)
+            .replace('{count}', String(record.entryCount)),
+        })
+        window.setTimeout(() => {
+          setImportStatus((prev) =>
+            prev.kind === 'success' ? { kind: 'idle' } : prev,
+          )
+        }, 4000)
+      } catch (err) {
+        setImportStatus({
+          kind: 'error',
+          message: err instanceof Error ? err.message : t('import_failed'),
+        })
+      } finally {
+        e.target.value = ''
+      }
+    },
+    [t],
+  )
+
+  const handleDeleteCustomDict = useCallback(async (dictId: string) => {
+    await deleteCustomDictionary(dictId)
+    setScope('all')
+    setHistory([])
+    setHistoryPos(-1)
+  }, [])
+
+  const handleExportVocabObsidian = useCallback(() => {
+    if (vocabItems.length === 0) return
+    const md = buildVocabObsidianMarkdown(vocabItems)
+    downloadTextFile('noesisflow-vocab.md', md, 'text/markdown;charset=utf-8')
+    setVocabExported('md')
+    window.setTimeout(() => setVocabExported(null), 1600)
+  }, [vocabItems])
+
+  const handleExportVocabAnki = useCallback(() => {
+    if (vocabItems.length === 0) return
+    const tsv = buildVocabAnkiTsv(vocabItems)
+    downloadTextFile(
+      'noesisflow-vocab-anki.tsv',
+      tsv,
+      'text/tab-separated-values;charset=utf-8',
+    )
+    setVocabExported('anki')
+    window.setTimeout(() => setVocabExported(null), 1600)
+  }, [vocabItems])
+
   const backlinks = useMemo(() => {
     if (!currentIndex || !currentEntry) return []
     return currentIndex.backlinks.get(currentEntry.id) ?? []
@@ -262,7 +423,7 @@ export const DictionaryView: React.FC<PaneViewProps> = (props) => {
   const canGoForward = safePos >= 0 && safePos < history.length - 1
 
   const activeScopeMeta =
-    scope === 'all'
+    scope === 'all' || scope === 'vocab'
       ? null
       : indexesMap[scope]?.meta ??
         PRESET_DICTIONARIES.find((d) => d.id === scope)
@@ -273,8 +434,8 @@ export const DictionaryView: React.FC<PaneViewProps> = (props) => {
         headline={t('title')}
         className="flex h-full flex-col px-3 pt-1 pb-3"
       >
-        {/* Preset Dictionary Switcher */}
-        <div className="mb-2 flex flex-wrap gap-1">
+        {/* Dictionary Scope Switcher + Vocab Tab + Import Button */}
+        <div className="mb-2 flex flex-wrap items-center gap-1">
           <button
             type="button"
             onClick={() => {
@@ -291,6 +452,7 @@ export const DictionaryView: React.FC<PaneViewProps> = (props) => {
           >
             {t('scope_all')}
           </button>
+
           {PRESET_DICTIONARIES.map((meta) => {
             const loaded = indexesMap[meta.id]
             const active = scope === meta.id
@@ -324,29 +486,157 @@ export const DictionaryView: React.FC<PaneViewProps> = (props) => {
               </button>
             )
           })}
-        </div>
 
-        {/* Source Attribution Banner */}
-        <div className="bg-surface1 border-outline-variant/50 mb-2 rounded-xl border px-3 py-2">
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex min-w-0 items-center gap-1.5">
-              <MdMenuBook size={15} className="text-primary shrink-0" />
-              <span className="typescale-label-medium text-on-surface truncate font-medium">
-                {activeScopeMeta
-                  ? activeScopeMeta.title
-                  : t('all_presets_title')}
-              </span>
-            </div>
-            {totalEntriesCount > 0 && (
-              <span className="bg-primary-container/70 text-on-primary-container shrink-0 rounded-full px-2 py-0.5 font-mono text-[10px] font-medium">
-                {totalEntriesCount}
+          {customIndexes.map((idx) => {
+            const active = scope === idx.meta.id
+            return (
+              <button
+                key={idx.meta.id}
+                type="button"
+                onClick={() => {
+                  setScope(idx.meta.id)
+                  setHistory([])
+                  setHistoryPos(-1)
+                }}
+                title={idx.meta.title}
+                className={clsx(
+                  'inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-medium transition-colors',
+                  active
+                    ? 'bg-primary text-on-primary border-primary'
+                    : 'bg-surface1 border-outline-variant/60 text-on-surface-variant hover:text-on-surface',
+                )}
+              >
+                <span className="max-w-[84px] truncate">
+                  {idx.meta.shortTitle}
+                </span>
+                <span
+                  className={clsx(
+                    'font-mono text-[10px]',
+                    active ? 'opacity-80' : 'text-outline',
+                  )}
+                >
+                  {idx.entries.length}
+                </span>
+              </button>
+            )
+          })}
+
+          <button
+            type="button"
+            onClick={() => {
+              setScope('vocab')
+              setHistory([])
+              setHistoryPos(-1)
+            }}
+            className={clsx(
+              'inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-medium transition-colors',
+              scope === 'vocab'
+                ? 'bg-primary text-on-primary border-primary'
+                : 'bg-surface1 border-outline-variant/60 text-on-surface-variant hover:text-on-surface',
+            )}
+          >
+            <MdBookmark size={12} />
+            <span>{t('vocab_tab')}</span>
+            {vocabItems.length > 0 && (
+              <span
+                className={clsx(
+                  'font-mono text-[10px]',
+                  scope === 'vocab' ? 'opacity-80' : 'text-outline',
+                )}
+              >
+                {vocabItems.length}
               </span>
             )}
-          </div>
-          <div className="text-outline mt-0.5 truncate text-[11px]">
-            {activeScopeMeta ? activeScopeMeta.author : t('all_presets_author')}
-          </div>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => fileInputRef.current?.click()}
+            disabled={importStatus.kind === 'importing'}
+            title={t('import_hint')}
+            className="bg-surface1 border-outline-variant/60 hover:border-primary/60 text-primary inline-flex items-center gap-1 rounded-lg border border-dashed px-2 py-1 text-[11px] font-medium transition-colors disabled:opacity-50"
+          >
+            <MdUploadFile size={13} />
+            <span>
+              {importStatus.kind === 'importing'
+                ? t('importing')
+                : t('import_btn')}
+            </span>
+          </button>
+
+          <input
+            ref={fileInputRef}
+            type="file"
+            multiple
+            accept=".ifo,.idx,.dict,.dz,.gz,.json,.csv,.tsv"
+            onChange={handleImportFiles}
+            className="hidden"
+          />
         </div>
+
+        {/* Import Feedback Banner */}
+        {importStatus.kind === 'success' && importStatus.message && (
+          <div className="mb-2 flex items-center justify-between gap-2 rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-2.5 py-1.5 text-[11px] text-emerald-700 dark:text-emerald-300">
+            <span className="truncate">{importStatus.message}</span>
+            <button
+              type="button"
+              onClick={() => setImportStatus({ kind: 'idle' })}
+              className="shrink-0 opacity-70 hover:opacity-100"
+            >
+              <MdClear size={13} />
+            </button>
+          </div>
+        )}
+        {importStatus.kind === 'error' && importStatus.message && (
+          <div className="bg-error-container/50 text-error mb-2 flex items-start justify-between gap-2 rounded-xl px-2.5 py-1.5 text-[11px]">
+            <span>{importStatus.message}</span>
+            <button
+              type="button"
+              onClick={() => setImportStatus({ kind: 'idle' })}
+              className="shrink-0 opacity-70 hover:opacity-100"
+            >
+              <MdClear size={13} />
+            </button>
+          </div>
+        )}
+
+        {/* Source Attribution Banner (hidden in Vocab mode) */}
+        {scope !== 'vocab' && (
+          <div className="bg-surface1 border-outline-variant/50 mb-2 rounded-xl border px-3 py-2">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex min-w-0 items-center gap-1.5">
+                <MdMenuBook size={15} className="text-primary shrink-0" />
+                <span className="typescale-label-medium text-on-surface truncate font-medium">
+                  {activeScopeMeta
+                    ? activeScopeMeta.title
+                    : t('all_presets_title')}
+                </span>
+              </div>
+              <div className="flex shrink-0 items-center gap-1.5">
+                {totalEntriesCount > 0 && (
+                  <span className="bg-primary-container/70 text-on-primary-container rounded-full px-2 py-0.5 font-mono text-[10px] font-medium">
+                    {totalEntriesCount}
+                  </span>
+                )}
+                {activeScopeMeta?.isCustom && (
+                  <button
+                    type="button"
+                    onClick={() => handleDeleteCustomDict(activeScopeMeta.id)}
+                    title={t('delete_custom')}
+                    className="text-outline hover:text-error rounded p-0.5 transition-colors"
+                  >
+                    <MdDeleteOutline size={15} />
+                  </button>
+                )}
+              </div>
+            </div>
+            <div className="text-outline mt-0.5 truncate text-[11px]">
+              {activeScopeMeta
+                ? activeScopeMeta.author
+                : t('all_presets_author')}
+            </div>
+          </div>
+        )}
 
         {/* Search Input */}
         <div className="relative mb-2">
@@ -364,7 +654,11 @@ export const DictionaryView: React.FC<PaneViewProps> = (props) => {
                 setHistoryPos(-1)
               }
             }}
-            placeholder={t('search_placeholder')}
+            placeholder={
+              scope === 'vocab'
+                ? t('vocab_search_placeholder')
+                : t('search_placeholder')
+            }
             className="bg-surface1 border-outline-variant/60 text-on-surface placeholder:text-outline focus:border-primary w-full rounded-xl border py-1.5 pl-8 pr-7 text-xs outline-none transition-colors"
           />
           {query && (
@@ -379,20 +673,116 @@ export const DictionaryView: React.FC<PaneViewProps> = (props) => {
           )}
         </div>
 
-        {loadError && (
+        {/* Vocabulary Notebook Mode */}
+        {scope === 'vocab' && (
+          <div className="flex min-h-0 flex-1 flex-col">
+            {vocabItems.length > 0 && (
+              <div className="mb-2 flex flex-wrap items-center justify-between gap-1.5">
+                <span className="text-outline text-[11px]">
+                  {t('vocab_count').replace(
+                    '{count}',
+                    String(vocabItems.length),
+                  )}
+                </span>
+                <div className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={handleExportVocabObsidian}
+                    className="bg-surface1 border-outline-variant/60 hover:border-primary/60 text-on-surface-variant hover:text-on-surface inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-medium transition-colors"
+                  >
+                    {vocabExported === 'md' ? (
+                      <MdCheck size={12} className="text-emerald-600" />
+                    ) : (
+                      <MdDescription size={12} className="text-primary" />
+                    )}
+                    <span>Obsidian .md</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleExportVocabAnki}
+                    className="bg-surface1 border-outline-variant/60 hover:border-primary/60 text-on-surface-variant hover:text-on-surface inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-medium transition-colors"
+                  >
+                    {vocabExported === 'anki' ? (
+                      <MdCheck size={12} className="text-emerald-600" />
+                    ) : (
+                      <MdSchool size={12} className="text-primary" />
+                    )}
+                    <span>Anki .tsv</span>
+                  </button>
+                </div>
+              </div>
+            )}
+
+            <div className="scroll min-h-0 flex-1 space-y-2 overflow-y-auto pr-0.5">
+              {filteredVocab.length === 0 ? (
+                <div className="text-outline px-3 py-8 text-center text-xs leading-relaxed">
+                  {vocabItems.length === 0 ? t('vocab_empty') : t('no_results')}
+                </div>
+              ) : (
+                filteredVocab.map((item) => (
+                  <div
+                    key={item.id}
+                    className="bg-surface1 border-outline-variant/50 rounded-xl border p-2.5"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="text-on-surface text-[13px] font-semibold">
+                          {item.term}
+                        </div>
+                        <div className="text-outline mt-0.5 truncate text-[10.5px]">
+                          {item.dictTitle}
+                          {item.page ? ` · p.${item.page}` : ''}
+                          {item.bookTitle ? ` · ${item.bookTitle}` : ''}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => deleteVocabItem(item.id)}
+                        title={t('vocab_remove')}
+                        className="text-outline hover:text-error shrink-0 rounded p-0.5 transition-colors"
+                      >
+                        <MdDeleteOutline size={15} />
+                      </button>
+                    </div>
+                    {item.termsLine && (
+                      <div className="text-primary mt-1 truncate text-[11px]">
+                        {item.termsLine}
+                      </div>
+                    )}
+                    {item.definition && (
+                      <div className="text-on-surface-variant line-clamp-3 mt-1.5 text-[11.5px] leading-relaxed">
+                        {item.definition}
+                      </div>
+                    )}
+                    {item.quote && (
+                      <blockquote className="border-primary/40 text-outline line-clamp-2 mt-1.5 border-l-2 pl-2 text-[11px] italic">
+                        {item.quote}
+                      </blockquote>
+                    )}
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+        )}
+
+        {scope !== 'vocab' && loadError && (
           <div className="bg-error-container/50 text-error rounded-xl p-3 text-xs">
             {loadError}
           </div>
         )}
 
-        {loading && loadedIndexes.length === 0 && !loadError && (
-          <div className="text-outline py-8 text-center text-xs">
-            {t('loading')}
-          </div>
-        )}
+        {scope !== 'vocab' &&
+          loading &&
+          loadedIndexes.length === 0 &&
+          !loadError && (
+            <div className="text-outline py-8 text-center text-xs">
+              {t('loading')}
+            </div>
+          )}
 
         {/* Entry Detail View */}
-        {currentEntry && currentIndex && (
+        {scope !== 'vocab' && currentEntry && currentIndex && (
           <div className="flex min-h-0 flex-1 flex-col">
             {/* Navigation Row */}
             <div className="border-outline-variant/40 mb-2 flex items-center justify-between gap-1 border-b pb-1.5">
@@ -431,7 +821,8 @@ export const DictionaryView: React.FC<PaneViewProps> = (props) => {
                 )}
               </div>
               <span className="text-outline truncate font-mono text-[10px]">
-                {currentEntry.dictShortTitle} · p.{currentEntry.page}
+                {currentEntry.dictShortTitle}
+                {currentEntry.page > 0 ? ` · p.${currentEntry.page}` : ''}
               </span>
             </div>
 
@@ -494,6 +885,25 @@ export const DictionaryView: React.FC<PaneViewProps> = (props) => {
                 <div className="flex flex-wrap items-center gap-1.5">
                   <button
                     type="button"
+                    onClick={handleSaveEntryVocab}
+                    className={clsx(
+                      'border-outline-variant/60 inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] transition-colors',
+                      entrySavedVocab
+                        ? 'border-amber-500/50 text-amber-600 dark:text-amber-400'
+                        : 'bg-surface1 text-on-surface-variant hover:text-on-surface',
+                    )}
+                  >
+                    {entrySavedVocab ? (
+                      <MdStar size={13} />
+                    ) : (
+                      <MdStarBorder size={13} />
+                    )}
+                    <span>
+                      {entrySavedVocab ? t('saved_vocab') : t('save_vocab')}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
                     onClick={handleCopyEntry}
                     className={clsx(
                       'border-outline-variant/60 inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] transition-colors',
@@ -548,7 +958,7 @@ export const DictionaryView: React.FC<PaneViewProps> = (props) => {
                 )}
               </div>
 
-              {/* Chinese Body Paragraphs */}
+              {/* Chinese / Primary Body Paragraphs */}
               {currentEntry.body &&
                 (!currentEntry.enBody || langView !== 'en') && (
                   <div className="text-on-surface space-y-2.5 text-[12.5px] leading-relaxed">
@@ -672,7 +1082,7 @@ export const DictionaryView: React.FC<PaneViewProps> = (props) => {
         )}
 
         {/* Entry Browser List */}
-        {loadedIndexes.length > 0 && !currentEntry && (
+        {scope !== 'vocab' && loadedIndexes.length > 0 && !currentEntry && (
           <div className="flex min-h-0 flex-1 flex-col">
             {/* A-Z Letter Strip */}
             <div className="mb-2 flex flex-wrap gap-0.5">
@@ -732,14 +1142,18 @@ export const DictionaryView: React.FC<PaneViewProps> = (props) => {
                               {entry.dictShortTitle}
                             </span>
                           )}
-                          <span className="text-outline font-mono text-[10px]">
-                            p.{entry.page}
-                          </span>
+                          {entry.page > 0 && (
+                            <span className="text-outline font-mono text-[10px]">
+                              p.{entry.page}
+                            </span>
+                          )}
                         </div>
                       </div>
-                      <div className="text-on-surface-variant mt-0.5 truncate text-[11px]">
-                        {formatEntryTermsLine(entry)}
-                      </div>
+                      {formatEntryTermsLine(entry) && (
+                        <div className="text-on-surface-variant mt-0.5 truncate text-[11px]">
+                          {formatEntryTermsLine(entry)}
+                        </div>
+                      )}
                       <div className="text-outline line-clamp-2 mt-1 text-[11px] leading-snug">
                         {entry.summary}
                       </div>

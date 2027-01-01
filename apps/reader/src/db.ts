@@ -22,6 +22,41 @@ export interface PdfMetadata {
   numPages: number
 }
 
+export interface PdfConfiguration {
+  scale?: number
+  fitMode?: 'page' | 'width' | 'custom'
+  viewMode?: 'paged' | 'scroll'
+  spread?: 'single' | 'double'
+  rotation?: 0 | 90 | 180 | 270
+  cropMargins?: boolean
+  scanGamma?: number
+  scanWhiteClip?: number
+}
+
+export interface VocabRecord {
+  id: string
+  term: string
+  dictTitle: string
+  termsLine?: string
+  definition: string
+  quote?: string
+  bookTitle?: string
+  page?: number
+  createdAt: number
+}
+
+export interface CustomDictRecord {
+  id: string
+  title: string
+  shortTitle: string
+  author?: string
+  format: 'stardict' | 'json' | 'csv'
+  entryCount: number
+  createdAt: number
+  /** Serialized JSON array of RawDictEntry */
+  entriesJson: string
+}
+
 export interface BookRecord {
   // TODO: use file hash as id
   id: string
@@ -38,6 +73,7 @@ export interface BookRecord {
   annotations: Annotation[]
   configuration?: {
     typography?: TypographyConfiguration
+    pdf?: PdfConfiguration
   }
 }
 
@@ -47,9 +83,18 @@ export class DB extends Dexie {
   files!: Table<FileRecord>
   covers!: Table<CoverRecord>
   books!: Table<BookRecord>
+  vocab!: Table<VocabRecord>
+  customDicts!: Table<CustomDictRecord>
 
   constructor(name: string) {
     super(name)
+
+    this.version(7).stores({
+      books:
+        'id, name, size, metadata, type, createdAt, updatedAt, cfi, percentage, definitions, annotations, configuration',
+      vocab: 'id, term, bookTitle, createdAt',
+      customDicts: 'id, title, createdAt',
+    })
 
     this.version(6).stores({
       books:
